@@ -23,7 +23,7 @@ struct LoginView: View {
         _name = State(initialValue: server?.name ?? "")
         _host = State(initialValue: server?.host ?? "")
         _port = State(initialValue: "\(server?.port ?? 8080)")
-        _username = State(initialValue: server?.username ?? "")
+        _username = State(initialValue: server?.username ?? "admin")
         _password = State(initialValue: server?.password ?? "")
         _https = State(initialValue: server?.https ?? false)
     }
@@ -118,7 +118,7 @@ struct LoginView: View {
                             Spacer()
                         }
                     }
-                    .disabled(isTesting || host.isEmpty)
+                    .disabled(isTesting || host.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || username.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || password.isEmpty)
                     if let result = testResult {
                         HStack {
                             Image(systemName: result.isSuccess ? "checkmark.circle.fill" : "xmark.circle.fill")
@@ -182,9 +182,9 @@ struct LoginView: View {
     private func buildConfig() -> ServerConfig {
         ServerConfig(
             name: name.isEmpty ? host : name,
-            host: host,
+            host: host.trimmingCharacters(in: .whitespacesAndNewlines),
             port: Int(port) ?? 8080,
-            username: username,
+            username: username.trimmingCharacters(in: .whitespacesAndNewlines),
             password: password,
             https: https
         )

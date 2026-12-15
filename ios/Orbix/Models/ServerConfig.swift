@@ -12,7 +12,16 @@ struct ServerConfig: Codable, Identifiable, Equatable {
 
     var url: String {
         let scheme = https ? "https" : "http"
-        return "\(scheme)://\(host):\(port)"
+        let raw = host.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard var components = URLComponents(string: raw.contains("://") ? raw : "\(scheme)://\(raw)") else { return "" }
+        components.scheme = scheme
+        components.port = port
+        components.path = ""
+        components.query = nil
+        components.fragment = nil
+        components.user = nil
+        components.password = nil
+        return components.url?.absoluteString.trimmingCharacters(in: CharacterSet(charactersIn: "/")) ?? ""
     }
 
     static func == (lhs: ServerConfig, rhs: ServerConfig) -> Bool {
@@ -35,9 +44,9 @@ struct ConnectResult {
 
     var isSuccess: Bool { status == .ok }
 
-    static let ok = ConnectResult(status: .ok, message: "Connected")
-    static let authFailed = ConnectResult(status: .authFailed, message: "Authentication failed")
-    static let networkError = ConnectResult(status: .network, message: "Network error")
+    static let ok = ConnectResult(status: .ok, message: "连接成功")
+    static let authFailed = ConnectResult(status: .authFailed, message: "认证失败，请手动填写用户名和密码")
+    static let networkError = ConnectResult(status: .network, message: "网络连接失败")
 
     static func unknown(_ msg: String) -> ConnectResult {
         ConnectResult(status: .unknown, message: msg)

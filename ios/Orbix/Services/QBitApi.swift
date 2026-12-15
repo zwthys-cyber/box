@@ -169,12 +169,27 @@ actor QBitApi {
         req.timeoutInterval = NetworkTimeout.login
 
         do {
-            let (_, response) = try await session.data(for: req)
+            let (data, response) = try await session.data(for: req)
             guard let httpResp = response as? HTTPURLResponse else {
                 return ConnectResult(status: .unknown, message: "Invalid response")
             }
 
             if httpResp.statusCode == 200 {
+                let reply = String(data: data, encoding: .utf8)?.trimmingCharacters(in: .whitespacesAndNewlines)
+                if reply == "Fails." { return .authFailed }
+                guard let checkURL = URL(string: "\(server.url)/api/v2/app/version") else {
+                    return ConnectResult(status: .unknown, message: "服务器地址无效")
+                }
+                var check = URLRequest(url: checkURL)
+                check.timeoutInterval = NetworkTimeout.login
+                let (_, checkedResponse) = try await session.data(for: check)
+                guard let checked = checkedResponse as? HTTPURLResponse else {
+                    return ConnectResult(status: .network, message: "服务器未返回有效响应")
+                }
+                if checked.statusCode == 401 || checked.statusCode == 403 { return .authFailed }
+                guard checked.statusCode == 200 else {
+                    return ConnectResult(status: .network, message: "登录验证失败：HTTP \(checked.statusCode)")
+                }
                 return .ok
             } else if httpResp.statusCode == 403 {
                 return .authFailed
@@ -186,7 +201,23 @@ actor QBitApi {
                 try? await Task.sleep(nanoseconds: 500_000_000)
                 return await attemptLogin(url: url, server: server, remainingAttempts: remainingAttempts - 1)
             }
-            return .networkError
+            let nsError = error as NSError
+            let hint: String
+            switch URLError.Code(rawValue: nsError.code) {
+            case .notConnectedToInternet:
+                hint = "App 无法联网，请检查 设置 → Orbix 的无线数据权限"
+            case .timedOut:
+                hint = "连接超时，请检查服务器地址、端口和网络"
+            case .cannotConnectToHost:
+                hint = "无法连接服务器，请检查端口及 HTTPS 开关"
+            case .appTransportSecurityRequiresSecureConnection:
+                hint = "系统阻止了 HTTP 连接，请检查 App 的网络安全配置"
+            case .cannotFindHost:
+                hint = "找不到服务器，请检查 IP 或域名"
+            default:
+                hint = nsError.localizedDescription
+            }
+            return ConnectResult(status: .network, message: "\(hint)（错误码 \(nsError.code)）")
         }
     }
 
