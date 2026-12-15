@@ -11,9 +11,12 @@ struct ServerConfig: Codable, Identifiable, Equatable {
     var https: Bool
 
     var url: String {
+        guard (1...65535).contains(port) else { return "" }
         let scheme = https ? "https" : "http"
         let raw = host.trimmingCharacters(in: .whitespacesAndNewlines)
         guard var components = URLComponents(string: raw.contains("://") ? raw : "\(scheme)://\(raw)") else { return "" }
+        guard let parsedHost = components.host, !parsedHost.isEmpty,
+              !parsedHost.contains(" "), !parsedHost.contains("://") else { return "" }
         components.scheme = scheme
         components.port = port
         components.path = ""

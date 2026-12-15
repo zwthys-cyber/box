@@ -14,6 +14,7 @@ struct TorrentDetailView: View {
     @State private var processingAction: ActionType? = nil
     @State private var lastAnnounceAt: Date? = nil
     @State private var loadError: String? = nil
+    @State private var refreshError: String?
     @State private var announceCooldown = false
     @State private var syncRid = 0
     @State private var pollCount = 0
@@ -47,6 +48,9 @@ struct TorrentDetailView: View {
                 errorStateView(err)
             } else if let torrent = torrent {
                 List {
+                    if let refreshError {
+                        Section { Label(refreshError, systemImage: "exclamationmark.triangle").foregroundStyle(.orange) }
+                    }
                     headerSection(torrent)
 
                     if torrent.statusBadge.isError && !torrent.errorString.isEmpty {
@@ -490,15 +494,19 @@ struct TorrentDetailView: View {
     // MARK: - Tiered Refresh Strategy
 
     private func refreshInfoPeers() async {
-        let result = await dataService.fetchHighFreq(syncRid: syncRid, peersRid: peersRid)
-        await MainActor.run {
-            if let t = result.torrent { self.torrent = t }
-            self.syncRid = result.syncRid
-            if !result.peers.isEmpty { self.peers = result.peers }
-            self.peersRid = result.peersRid
-            pollCount += 1
-            loadError = nil
-        }
+        do {
+            let result = try await dataService.fetchHighFreq(syncRid: syncRid, peersRid: peersRid)
+            await MainActor.run {
+                if let t = result.torrent { self.torrent = t }
+                self.syncRid = result.syncRid
+                if let peers = result.peers { self.peers = peers }
+                self.peersRid = result.peersRid
+                pollCount += 1
+                loadError = nil
+                refreshError = nil
+            }
+        } catch is CancellationError { return }
+        catch { refreshError = "刷新失败：\(error.localizedDescription)" }
     }
 
     private func refreshFilesTrackers() async {

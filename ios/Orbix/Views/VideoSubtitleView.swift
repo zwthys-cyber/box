@@ -174,9 +174,14 @@ struct VideoSubtitleView: View {
     }
 
     private func processVideo(_ url: URL) {
-        guard url.startAccessingSecurityScopedResource() else { return }
+        guard SubtitleServiceConfig.load().isConfigured else {
+            state = .error("请先在设置中配置字幕服务，音频仅上传到你配置的服务器")
+            return
+        }
+        let accessed = url.startAccessingSecurityScopedResource()
         elapsedSeconds = 0
         Task {
+            defer { if accessed { url.stopAccessingSecurityScopedResource() } }
             do {
                 await MainActor.run {
                     state = .extracting
@@ -184,7 +189,7 @@ struct VideoSubtitleView: View {
                 }
 
                 let audioURL = try await SpeechTranscribeService.extractAudio(from: url)
-                url.stopAccessingSecurityScopedResource()
+                defer { try? FileManager.default.removeItem(at: audioURL) }
 
                 let segments = try await SpeechTranscribeService.shared.transcribe(audioURL: audioURL) { phase in
                     await MainActor.run {
@@ -199,7 +204,6 @@ struct VideoSubtitleView: View {
                         }
                     }
                 }
-                try? FileManager.default.removeItem(at: audioURL)
 
                 guard !segments.isEmpty else {
                     await MainActor.run { state = .error(String(localized: "未识别到语音内容", comment: "")) }
@@ -237,7 +241,6 @@ struct VideoSubtitleView: View {
                     AppHaptics.success()
                 }
             } catch {
-                url.stopAccessingSecurityScopedResource()
                 await MainActor.run {
                     state = .error(error.localizedDescription)
                     isTimerRunning = false

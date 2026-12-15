@@ -332,11 +332,9 @@ struct SettingsView: View {
 
     private func logout() {
         Task {
-            await QBitApi.shared.setActiveServer(ServerConfig(
-                name: "", host: "", port: 0, username: "", password: "", https: false
-            ))
+            await QBitApi.shared.clearActiveServer()
+            onLogout()
         }
-        onLogout()
     }
 
     private func checkUpdate() {

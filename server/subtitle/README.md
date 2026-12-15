@@ -57,8 +57,7 @@ sudo systemctl restart orbix-subtitle
   service 文件里的 `User=`）。
 - Whisper 在 CPU 上运行，`small` 模型处理一部 2 小时电影约 20-60 分钟（取决于 CPU）。
   追求速度可改 `WHISPER_MODEL=base`，追求质量用 `medium`。
-- 默认按日语转写（`LANGUAGE=ja`），翻译提示词针对日译中调优；其他语种可改
-  `LANGUAGE`（如 en、ko）或设 `auto` 自动检测。
+- 默认自动识别源语言（`LANGUAGE=auto`）；也可指定 `ja`、`en`、`es` 等。已有部署需在环境配置中修改旧的 `LANGUAGE=ja`。
 - 端口 8788 需对 app 可访问（公网或内网均可），注意防火墙放行。
 
 ## API
@@ -74,3 +73,12 @@ sudo systemctl restart orbix-subtitle
 
 任务字段：`stage`（queued/extract/transcribe/translate/write/done/error）、
 `progress`（当前阶段 0-100）、`srt_path`、`error`。
+
+## 本地视频和文本翻译（1.1.4 起）
+
+更新服务端 `app.py` 后重启服务。App 的本地视频识别、字幕翻译和描述翻译统一使用上方配置的服务地址和 API Key，不再连接写死的外部 IP。
+
+- `POST /api/transcribe`：原始音频请求体，最大 512 MB，返回 SRT 格式时间戳的 segments。
+- `POST /api/translate`：JSON `{"text": "待翻译文本"}`，返回 `translated`。
+- 两个接口均要求 `X-Api-Key`；公开访问时可在反向代理配置 HTTPS，并在 App 打开 HTTPS。
+- 本地音频会上传到你配置的服务器；识别任务与现有队列共享串行锁，上传临时文件会在结束或失败后删除。

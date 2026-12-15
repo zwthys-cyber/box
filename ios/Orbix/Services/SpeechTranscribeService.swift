@@ -3,7 +3,6 @@ import AVFoundation
 
 actor SpeechTranscribeService {
     static let shared = SpeechTranscribeService()
-    private let serverHost = "http://152.53.131.108:8899"
     private let session: URLSession
 
     struct Segment: Codable {
@@ -14,23 +13,24 @@ actor SpeechTranscribeService {
 
     private init() {
         let config = URLSessionConfiguration.default
-        config.timeoutIntervalForRequest = 900
-        config.timeoutIntervalForResource = 1800
+        config.timeoutIntervalForRequest = 3600
+        config.timeoutIntervalForResource = 7200
         session = URLSession(configuration: config)
     }
 
     func transcribe(audioURL: URL, onPhase: (@Sendable (TranscribePhase) async -> Void)? = nil) async throws -> [Segment] {
         await onPhase?(.extracting)
-        let data = try Data(contentsOf: audioURL)
 
         await onPhase?(.recognizing)
-        let url = URL(string: "\(serverHost)/transcribe")!
+        let config = SubtitleServiceConfig.load()
+        guard config.isConfigured, let url = URL(string: "\(config.baseURL)/api/transcribe") else {
+            throw SubtitleServerApi.SubtitleError.notConfigured
+        }
         var request = URLRequest(url: url)
         request.httpMethod = "POST"
         request.setValue("audio/mp4", forHTTPHeaderField: "Content-Type")
-        request.httpBody = data
-
-        let (responseData, response) = try await session.data(for: request)
+        request.setValue(config.apiKey, forHTTPHeaderField: "X-Api-Key")
+        let (responseData, response) = try await session.upload(for: request, fromFile: audioURL)
 
         guard let httpResponse = response as? HTTPURLResponse,
               (200...299).contains(httpResponse.statusCode) else {

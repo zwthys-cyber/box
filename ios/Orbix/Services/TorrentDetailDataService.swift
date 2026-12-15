@@ -34,15 +34,15 @@ actor TorrentDetailDataService {
         return (torrent, p, f, tr, pe, rid)
     }
 
-    func fetchHighFreq(syncRid: Int, peersRid: Int) async -> (
+    func fetchHighFreq(syncRid: Int, peersRid: Int) async throws -> (
         torrent: TorrentInfo?,
         syncRid: Int,
-        peers: [TorrentPeer],
+        peers: [TorrentPeer]?,
         peersRid: Int
     ) {
-        let sync = try? await QBitApi.shared.syncMainData(rid: syncRid)
-        let (pe, rid) = (try? await QBitApi.shared.getTorrentPeers(hash, rid: peersRid)) ?? ([], peersRid)
-        return (sync?.torrents?[hash], sync?.rid ?? syncRid, pe, rid)
+        let sync = try await QBitApi.shared.syncMainData(rid: syncRid)
+        let peerResult = try? await QBitApi.shared.getTorrentPeers(hash, rid: peersRid)
+        return (sync?.torrents?[hash], sync?.rid ?? syncRid, peerResult?.peers, peerResult?.rid ?? peersRid)
     }
 
     func fetchLowFreq() async -> (

@@ -9,10 +9,13 @@ actor TranslateService {
     func toChinese(_ text: String) async throws -> String {
         guard !text.isEmpty else { return text }
 
-        let encoded = text.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed) ?? text
-        let urlStr = "https://translate.googleapis.com/translate_a/single?client=gtx&sl=ja&tl=zh-CN&dt=t&q=\(encoded)"
-
-        guard let url = URL(string: urlStr) else { return text }
+        var components = URLComponents(string: "https://translate.googleapis.com/translate_a/single")!
+        components.queryItems = [URLQueryItem(name: "client", value: "gtx"),
+                                URLQueryItem(name: "sl", value: "auto"),
+                                URLQueryItem(name: "tl", value: "zh-CN"),
+                                URLQueryItem(name: "dt", value: "t"),
+                                URLQueryItem(name: "q", value: text)]
+        guard let url = components.url else { throw URLError(.badURL) }
 
         let (data, _) = try await session.data(from: url)
         guard let json = try? JSONSerialization.jsonObject(with: data) as? [Any],

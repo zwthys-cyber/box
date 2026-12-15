@@ -9,7 +9,7 @@ struct RadarrConfig: Equatable {
     var apiKey: String = ""
 
     var isConfigured: Bool { !host.isEmpty && !apiKey.isEmpty }
-    var baseURL: String { "\(https ? "https" : "http")://\(host):\(port)" }
+    var baseURL: String { QBitApi.buildUrl(host: host, port: port, https: https) }
 
     static func load() -> RadarrConfig {
         RadarrConfig(
@@ -113,6 +113,7 @@ struct RadarrRelease: Codable, Identifiable {
     let magnetUrl: String?
     let downloadUrl: String?
     let rejected: Bool?
+    let rejections: [String]?
     /// "torrent" 或 "usenet"，qBittorrent 只能下载 torrent
     let protocolName: String?
 
@@ -127,10 +128,16 @@ struct RadarrRelease: Codable, Identifiable {
         return nil
     }
 
+    var rejectionReason: String? {
+        guard rejected == true else { return nil }
+        let reason = rejections?.joined(separator: "\n") ?? ""
+        return reason.isEmpty ? "资源不符合 Radarr 的匹配或质量要求" : reason
+    }
+
     var qualityName: String? { quality?.quality?.name }
 
     enum CodingKeys: String, CodingKey {
-        case guid, title, size, indexer, indexerId, seeders, leechers, quality, magnetUrl, downloadUrl, rejected
+        case guid, title, size, indexer, indexerId, seeders, leechers, quality, magnetUrl, downloadUrl, rejected, rejections
         case protocolName = "protocol"
     }
 }

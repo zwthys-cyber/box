@@ -31,8 +31,8 @@ ORBIX_API_KEY=$GENERATED_KEY
 DEEPSEEK_API_KEY=sk-xxxxxxxxxxxxxxxx
 # whisper 模型：tiny/base/small/medium/large-v3，越大越准越慢（CPU 建议 small）
 WHISPER_MODEL=small
-# 源语言（默认日语 ja；设 auto 自动检测）
-LANGUAGE=ja
+# 源语言（默认 auto 自动检测，可指定 ja、en、es 等）
+LANGUAGE=auto
 PORT=8788
 # qBittorrent 跑在 Docker 里时必填：容器路径=宿主机路径（多组用逗号分隔）
 # 宿主机路径用 docker inspect 查看挂载: docker inspect -f '{{ range .Mounts }}{{ .Source }} -> {{ .Destination }}{{ "\n" }}{{ end }}' qbittorrent

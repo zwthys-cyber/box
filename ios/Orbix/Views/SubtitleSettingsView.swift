@@ -23,10 +23,11 @@ struct SubtitleSettingsView: View {
 
                 TextField(String(localized: "端口", comment: "Port"), text: $portText)
                     .keyboardType(.numberPad)
+                Toggle("HTTPS", isOn: $config.https)
             } header: {
                 Text(String(localized: "服务器", comment: "Server"))
             } footer: {
-                Text(String(localized: "运行在下载服务器上的字幕服务（server/subtitle），默认端口 8788", comment: ""))
+                Text(String(localized: "使用 server/subtitle 字幕服务，默认端口 8788。本地音频和待翻译文本会发送到此服务器；请更新服务端以支持本地视频识别。", comment: ""))
             }
 
             Section {

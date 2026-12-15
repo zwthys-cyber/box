@@ -8,7 +8,7 @@ Orbix 字幕服务
   ORBIX_API_KEY      app 调用本服务的鉴权 key（必填，自定义一串随机字符）
   DEEPSEEK_API_KEY   DeepSeek 平台的 API Key（必填）
   WHISPER_MODEL      whisper 模型，默认 small（可选 tiny/base/small/medium/large-v3）
-  LANGUAGE           源语言，默认 ja（日语）；设为 auto 则自动检测
+  LANGUAGE           源语言，默认 auto（自动检测）；可指定 ja/en/es 等
   PORT               监听端口，默认 8788
   PATH_MAP           路径映射，qBittorrent 在 Docker 里时必填。
                      格式：容器路径=宿主机路径，多组用逗号分隔。
@@ -23,11 +23,13 @@ import time
 import uuid
 import queue
 import threading
+import tempfile
 import subprocess
 from dataclasses import dataclass, field, asdict
 
 import requests
-from fastapi import FastAPI, HTTPException, Header
+from fastapi import FastAPI, HTTPException, Header, Request
+from starlette.concurrency import run_in_threadpool
 from fastapi.responses import PlainTextResponse
 from pydantic import BaseModel
 import uvicorn
@@ -35,7 +37,7 @@ import uvicorn
 ORBIX_API_KEY = os.environ.get("ORBIX_API_KEY", "")
 DEEPSEEK_API_KEY = os.environ.get("DEEPSEEK_API_KEY", "")
 WHISPER_MODEL = os.environ.get("WHISPER_MODEL", "small")
-LANGUAGE = os.environ.get("LANGUAGE", "ja")
+LANGUAGE = os.environ.get("LANGUAGE", "auto")
 PORT = int(os.environ.get("PORT", "8788"))
 
 # 单条字幕显示上限（秒），防止"话说完了字幕还挂在屏幕上"
@@ -90,6 +92,8 @@ DEEPSEEK_URL = "https://api.deepseek.com/chat/completions"
 TRANSLATE_BATCH = 30
 
 app = FastAPI(title="Orbix Subtitle Service")
+PIPELINE_LOCK = threading.Lock()
+MAX_UPLOAD_BYTES = 512 * 1024 * 1024
 
 # ---------------------------------------------------------------- job store
 
@@ -300,7 +304,7 @@ def postprocess_segments(segments: list[dict]) -> list[dict]:
 
 
 TRANSLATE_SYSTEM_PROMPT = (
-    "你是资深的日译中影视字幕翻译，正在翻译日本影片的对白字幕（逐条、带行号）。要求：\n"
+    "你是资深的影视字幕翻译，自动识别源语言，正在翻译影片的对白字幕（逐条、带行号）。要求：\n"
     "1. 译成地道的简体中文口语，简短干脆，符合字幕阅读习惯，避免书面腔和直译腔；\n"
     "2. 结合上下文语境翻译：人称、称呼、语气要前后连贯，省略的主语按语境补全或保持省略；\n"
     "3. 日语语气词、感叹词（あっ、んっ、はぁ、うん、ね、よ 等）译成自然的中文语气词（啊、嗯、哈、好、呢、哟等），"
@@ -451,7 +455,8 @@ def worker_loop():
         job_id = JOB_QUEUE.get()
         job = JOBS.get(job_id)
         if job is not None and job.stage == "queued":
-            run_pipeline(job)
+            with PIPELINE_LOCK:
+                run_pipeline(job)
         JOB_QUEUE.task_done()
 
 
@@ -477,6 +482,71 @@ class CreateJobRequest(BaseModel):
 def check_auth(x_api_key: str | None):
     if not ORBIX_API_KEY or x_api_key != ORBIX_API_KEY:
         raise HTTPException(status_code=401, detail="invalid api key")
+
+
+class TranslateRequest(BaseModel):
+    text: str
+
+
+@app.post("/api/translate")
+def translate_text(req: TranslateRequest, x_api_key: str | None = Header(default=None)):
+    check_auth(x_api_key)
+    if not DEEPSEEK_API_KEY:
+        raise HTTPException(status_code=503, detail="服务器未配置 DeepSeek API Key")
+    if len(req.text) > 100_000:
+        raise HTTPException(status_code=413, detail="文本过长，请分批翻译")
+    response = requests.post(
+        DEEPSEEK_URL,
+        headers={"Authorization": f"Bearer {DEEPSEEK_API_KEY}"},
+        json={"model": "deepseek-chat", "messages": [
+            {"role": "system", "content": "自动识别源语言并翻译成简体中文。保留输入的编号、格式和行数，只输出译文。"},
+            {"role": "user", "content": req.text},
+        ]},
+        timeout=120,
+    )
+    response.raise_for_status()
+    return {"translated": response.json()["choices"][0]["message"]["content"]}
+
+
+def transcribe_upload(path: str) -> dict:
+    # Share the worker lock: never run two Whisper models or release one in use.
+    with PIPELINE_LOCK:
+        try:
+            job = Job(id=uuid.uuid4().hex, video_path=path)
+            segments = transcribe(job, path, probe_duration(path))
+            def timestamp(seconds):
+                milliseconds = max(0, round(seconds * 1000))
+                hours, rest = divmod(milliseconds, 3_600_000)
+                minutes, rest = divmod(rest, 60_000)
+                secs, millis = divmod(rest, 1000)
+                return f"{hours:02}:{minutes:02}:{secs:02},{millis:03}"
+            return {"segments": [{"start": timestamp(s["start"]), "end": timestamp(s["end"]),
+                                  "text": s["text"]} for s in segments]}
+        finally:
+            if JOB_QUEUE.empty():
+                release_whisper()
+
+
+@app.post("/api/transcribe")
+async def transcribe_audio(request: Request, x_api_key: str | None = Header(default=None)):
+    check_auth(x_api_key)
+    # Stream to disk instead of holding an entire film's audio in RAM.
+    path = None
+    try:
+        with tempfile.NamedTemporaryFile(suffix=".m4a", delete=False) as audio:
+            path = audio.name
+            size = 0
+            async for chunk in request.stream():
+                size += len(chunk)
+                if size > MAX_UPLOAD_BYTES:
+                    raise HTTPException(status_code=413, detail="音频超过 512 MB")
+                audio.write(chunk)
+        if size == 0:
+            raise HTTPException(status_code=400, detail="音频为空")
+        return await run_in_threadpool(transcribe_upload, path)
+    finally:
+        if path and os.path.exists(path):
+            os.remove(path)
 
 
 @app.get("/api/health")

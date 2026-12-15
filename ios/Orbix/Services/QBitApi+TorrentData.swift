@@ -7,7 +7,15 @@ extension QBitApi {
     }
 
     func syncMainData(rid: Int = 0) async throws -> SyncMainData? {
-        try await authedGet("/api/v2/sync/maindata?rid=\(rid)", type: SyncMainData.self)
+        let generation = serverGeneration
+        let requestRID = rid == mainSnapshot.rid ? rid : 0
+        var snapshot = requestRID == 0 ? SyncSnapshot() : mainSnapshot
+        let data = try await authedGetData("/api/v2/sync/maindata?rid=\(requestRID)")
+        guard generation == serverGeneration else { throw CancellationError() }
+        let merged = try snapshot.apply(data, collection: "torrents")
+        let result = try decoder.decode(SyncMainData.self, from: merged)
+        mainSnapshot = snapshot
+        return result
     }
 
     func getTransferInfo() async throws -> TransferInfo? {
@@ -21,8 +29,8 @@ extension QBitApi {
 
     func getTorrentByHash(_ hash: String) async throws -> TorrentInfo? {
         let data = try await authedGetData("/api/v2/torrents/info?hashes=\(hash)")
-        let list = try? decoder.decode([TorrentInfo].self, from: data)
-        return list?.first
+        let list = try decoder.decode([TorrentInfo].self, from: data)
+        return list.first
     }
 
     func getProperties(_ hash: String) async throws -> TorrentProperties? {
@@ -31,19 +39,24 @@ extension QBitApi {
 
     func getTorrentFiles(_ hash: String) async throws -> [TorrentFile] {
         let data = try await authedGetData("/api/v2/torrents/files?hash=\(hash)")
-        return (try? decoder.decode([TorrentFile].self, from: data)) ?? []
+        return try decoder.decode([TorrentFile].self, from: data)
     }
 
     func getTorrentTrackers(_ hash: String) async throws -> [TorrentTracker] {
         let data = try await authedGetData("/api/v2/torrents/trackers?hash=\(hash)")
-        return (try? decoder.decode([TorrentTracker].self, from: data)) ?? []
+        return try decoder.decode([TorrentTracker].self, from: data)
     }
 
     func getTorrentPeers(_ hash: String, rid: Int = 0) async throws -> (peers: [TorrentPeer], rid: Int) {
-        let data = try await authedGetData("/api/v2/sync/torrentPeers?hash=\(hash)&rid=\(rid)")
-        let wrapper = try? decoder.decode(TorrentPeersResponse.self, from: data)
-        let all = wrapper?.peers?.map { $0.value } ?? []
-        return (peers: all, rid: wrapper?.rid ?? 0)
+        let generation = serverGeneration
+        let requestRID = rid == peerSnapshots[hash]?.rid ? rid : 0
+        var snapshot = requestRID == 0 ? SyncSnapshot() : (peerSnapshots[hash] ?? SyncSnapshot())
+        let data = try await authedGetData("/api/v2/sync/torrentPeers?hash=\(hash)&rid=\(requestRID)")
+        guard generation == serverGeneration else { throw CancellationError() }
+        let merged = try snapshot.apply(data, collection: "peers")
+        let wrapper = try decoder.decode(TorrentPeersResponse.self, from: merged)
+        peerSnapshots[hash] = snapshot
+        return (peers: wrapper.peers?.values.sorted { $0.id < $1.id } ?? [], rid: snapshot.rid)
     }
 
     func getCategories() async throws -> [String] {

@@ -2,11 +2,14 @@ import Foundation
 
 actor QBitApi {
     static let shared = QBitApi()
-    private init() {}
+    init(session: URLSession = URLSession(configuration: .ephemeral)) { self.session = session }
 
     // MARK: - State
     var activeServer: ServerConfig?
-    let session = URLSession(configuration: .ephemeral)
+    var session: URLSession
+    var mainSnapshot = SyncSnapshot()
+    var peerSnapshots: [String: SyncSnapshot] = [:]
+    var serverGeneration = UUID()
     let decoder = JSONDecoder()
 
     // MARK: - Server Management
@@ -36,6 +39,11 @@ actor QBitApi {
     }
 
     func setActiveServer(_ config: ServerConfig) {
+        session.configuration.httpCookieStorage?.removeCookies(since: .distantPast)
+        session = URLSession(configuration: .ephemeral)
+        mainSnapshot = SyncSnapshot()
+        peerSnapshots.removeAll()
+        serverGeneration = UUID()
         activeServer = config
         KeychainService.saveString(config.name, forKey: "qbit_name")
         KeychainService.saveString(config.host, forKey: "qbit_host")
@@ -79,6 +87,19 @@ actor QBitApi {
         var servers = loadServers()
         servers.removeAll { $0 == server }
         saveServers(servers)
+        if loadSavedConfig() == server { clearActiveServer() }
+    }
+
+    func clearActiveServer() {
+        activeServer = nil
+        serverGeneration = UUID()
+        mainSnapshot = SyncSnapshot()
+        peerSnapshots.removeAll()
+        session.configuration.httpCookieStorage?.removeCookies(since: .distantPast)
+        for key in ["qbit_name", "qbit_host", "qbit_port", "qbit_username", "qbit_password", "qbit_https"] {
+            KeychainService.delete(key: key)
+        }
+        removeLegacyKeys()
     }
 
     private func saveServers(_ servers: [ServerConfig]) {
@@ -120,16 +141,7 @@ actor QBitApi {
 
     // MARK: - URL Building
     static func buildUrl(host: String, port: Int, https: Bool) -> String {
-        if host.hasPrefix("http://") || host.hasPrefix("https://") {
-            let cleaned = host
-                .replacingOccurrences(of: "http://", with: "")
-                .replacingOccurrences(of: "https://", with: "")
-                .trimmingCharacters(in: CharacterSet(charactersIn: "/"))
-            let scheme = https ? "https" : "http"
-            return "\(scheme)://\(cleaned):\(port)"
-        }
-        let scheme = https ? "https" : "http"
-        return "\(scheme)://\(host):\(port)"
+        ServerConfig(name: "", host: host, port: port, username: "", password: "", https: https).url
     }
 
     func apiUrl(_ path: String) -> URL? {
@@ -139,6 +151,11 @@ actor QBitApi {
     }
 
     // MARK: - Auth
+    static func testConnection(server: ServerConfig) async -> ConnectResult {
+        let tester = QBitApi()
+        return await tester.login(server: server)
+    }
+
     func connect() async -> ConnectResult {
         guard let server = activeServer else {
             return ConnectResult(status: .unknown, message: "No server configured")
@@ -147,7 +164,7 @@ actor QBitApi {
     }
 
     func login(server: ServerConfig) async -> ConnectResult {
-        guard let url = URL(string: "\(server.url)/api/v2/auth/login") else {
+        guard !server.url.isEmpty, let url = URL(string: "\(server.url)/api/v2/auth/login") else {
             return ConnectResult(status: .unknown, message: "Invalid URL")
         }
 
@@ -155,6 +172,8 @@ actor QBitApi {
     }
 
     private func attemptLogin(url: URL, server: ServerConfig, remainingAttempts: Int) async -> ConnectResult {
+        let generation = serverGeneration
+        let loginSession = session
         var req = URLRequest(url: url)
         req.httpMethod = "POST"
         req.setValue("application/x-www-form-urlencoded", forHTTPHeaderField: "Content-Type")
@@ -169,7 +188,8 @@ actor QBitApi {
         req.timeoutInterval = NetworkTimeout.login
 
         do {
-            let (data, response) = try await session.data(for: req)
+            let (data, response) = try await loginSession.data(for: req)
+            guard generation == serverGeneration else { return .unknown("服务器已切换，请重新连接") }
             guard let httpResp = response as? HTTPURLResponse else {
                 return ConnectResult(status: .unknown, message: "Invalid response")
             }
@@ -182,13 +202,18 @@ actor QBitApi {
                 }
                 var check = URLRequest(url: checkURL)
                 check.timeoutInterval = NetworkTimeout.login
-                let (_, checkedResponse) = try await session.data(for: check)
+                let (versionData, checkedResponse) = try await loginSession.data(for: check)
+                guard generation == serverGeneration else { return .unknown("服务器已切换，请重新连接") }
                 guard let checked = checkedResponse as? HTTPURLResponse else {
                     return ConnectResult(status: .network, message: "服务器未返回有效响应")
                 }
                 if checked.statusCode == 401 || checked.statusCode == 403 { return .authFailed }
                 guard checked.statusCode == 200 else {
                     return ConnectResult(status: .network, message: "登录验证失败：HTTP \(checked.statusCode)")
+                }
+                let version = versionData.utf8String?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+                guard version.range(of: "^v?[0-9]+\\.[0-9]+", options: .regularExpression) != nil else {
+                    return .unknown("服务器未返回有效的 qBittorrent 版本，请检查地址和反向代理")
                 }
                 return .ok
             } else if httpResp.statusCode == 403 {
@@ -197,6 +222,7 @@ actor QBitApi {
                 return ConnectResult(status: .network, message: "HTTP \(httpResp.statusCode)")
             }
         } catch {
+            guard generation == serverGeneration else { return .unknown("服务器已切换，请重新连接") }
             if remainingAttempts > 1 {
                 try? await Task.sleep(nanoseconds: 500_000_000)
                 return await attemptLogin(url: url, server: server, remainingAttempts: remainingAttempts - 1)
@@ -223,21 +249,26 @@ actor QBitApi {
 
     // MARK: - Authenticated Request
     func authedGet<T: Decodable>(_ path: String, type: T.Type) async throws -> T? {
-        var lastError: Error = ApiError.invalidURL
-        for attempt in 0..<2 {
-            do {
-                guard let url = apiUrl(path) else { throw ApiError.invalidURL }
-                var req = URLRequest(url: url)
-                req.timeoutInterval = NetworkTimeout.brief
-                let (data, response) = try await session.data(for: req)
-                try checkAuth(response: response)
-                return try? decoder.decode(T.self, from: data)
-            } catch {
-                lastError = error
-                if attempt == 0 { try? await Task.sleep(nanoseconds: 500_000_000) }
-            }
+        let data = try await authedGetData(path)
+        return try decoder.decode(T.self, from: data)
+    }
+
+    private func sendAuthenticated(_ request: URLRequest) async throws -> Data {
+        let generation = serverGeneration
+        let (data, response) = try await session.data(for: request)
+        guard generation == serverGeneration else { throw CancellationError() }
+        if let http = response as? HTTPURLResponse, http.statusCode == 401 || http.statusCode == 403 {
+            guard let server = activeServer else { throw ApiError.unauthorized }
+            let result = await login(server: server)
+            guard generation == serverGeneration else { throw CancellationError() }
+            guard result.isSuccess else { throw ApiError.unauthorized }
+            let (retryData, retryResponse) = try await session.data(for: request)
+            guard generation == serverGeneration else { throw CancellationError() }
+            try checkAuth(response: retryResponse)
+            return retryData
         }
-        throw lastError
+        try checkAuth(response: response)
+        return data
     }
 
     func authedGetData(_ path: String) async throws -> Data {
@@ -246,9 +277,7 @@ actor QBitApi {
         var req = URLRequest(url: url)
         req.timeoutInterval = NetworkTimeout.brief
 
-        let (data, response) = try await session.data(for: req)
-        try checkAuth(response: response)
-        return data
+        return try await sendAuthenticated(req)
     }
 
     func authedPost(_ path: String, body: [String: String]) async throws -> Data {
@@ -261,14 +290,11 @@ actor QBitApi {
             req.setValue(server.url, forHTTPHeaderField: "Origin")
             req.setValue("\(server.url)/", forHTTPHeaderField: "Referer")
         }
-        req.timeoutInterval = NetworkTimeout.brief
+        req.timeoutInterval = NetworkTimeout.download
 
-        let bodyStr = body.map { "\($0.key)=\($0.value.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed) ?? "")" }.joined(separator: "&")
-        req.httpBody = bodyStr.data(using: .utf8)
+        req.httpBody = FormEncoding.encode(body)
 
-        let (data, response) = try await session.data(for: req)
-        try checkAuth(response: response)
-        return data
+        return try await sendAuthenticated(req)
     }
 
     func authedPostData(_ path: String, multipartData: Data, boundary: String) async throws -> Data {
@@ -284,17 +310,15 @@ actor QBitApi {
         req.timeoutInterval = NetworkTimeout.download
         req.httpBody = multipartData
 
-        let (data, response) = try await session.data(for: req)
-        try checkAuth(response: response)
-        return data
+        return try await sendAuthenticated(req)
     }
 
     func checkAuth(response: URLResponse) throws {
-        guard let http = response as? HTTPURLResponse else { return }
+        guard let http = response as? HTTPURLResponse else { throw URLError(.badServerResponse) }
         if http.statusCode == 401 || http.statusCode == 403 {
-            Task { await renewSession() }
             throw ApiError.unauthorized
         }
+        guard (200...299).contains(http.statusCode) else { throw ApiError.http(http.statusCode) }
     }
 
     func renewSession() async {
@@ -307,12 +331,14 @@ enum ApiError: LocalizedError {
     case invalidURL
     case unauthorized
     case networkError(String)
+    case http(Int)
 
     var errorDescription: String? {
         switch self {
         case .invalidURL: return "Invalid URL"
         case .unauthorized: return "Unauthorized"
         case .networkError(let msg): return msg
+        case .http(let code): return "服务器返回 HTTP \(code)"
         }
     }
 }

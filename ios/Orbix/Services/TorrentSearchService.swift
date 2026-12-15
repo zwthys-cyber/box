@@ -62,10 +62,9 @@ actor TorrentSearchService {
     }
 
     private func fetchSearchPage(_ page: Int, query: String) async throws -> [ScrapedTorrent] {
-        let encoded = query.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed) ?? query
-        let urlStr = "https://www.141ppv.com/search/?q=\(encoded)&page=\(page)"
-
-        guard let url = URL(string: urlStr) else { return [] }
+        var components = URLComponents(string: "https://www.141ppv.com/search/")!
+        components.queryItems = [URLQueryItem(name: "q", value: query), URLQueryItem(name: "page", value: String(page))]
+        guard let url = components.url else { throw URLError(.badURL) }
 
         let (data, _) = try await session.data(from: url)
         guard let html = String(data: data, encoding: .utf8) else { return [] }

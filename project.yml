@@ -34,7 +34,19 @@ targets:
       - path: ios/OrbixTests
         type: group
     settings:
+      GENERATE_INFOPLIST_FILE: "YES"
       PRODUCT_BUNDLE_IDENTIFIER: com.orbix.tests
       INFOPLIST_FILE: ""
     dependencies:
       - target: Orbix
+
+schemes:
+  Orbix:
+    build:
+      targets:
+        Orbix: all
+        OrbixTests: [test]
+    test:
+      targets:
+        - OrbixTests
+      gatherCoverageData: true

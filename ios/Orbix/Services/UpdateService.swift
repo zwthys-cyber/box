@@ -5,7 +5,7 @@ actor UpdateService {
     private init() {}
 
     private let session = URLSession(configuration: .ephemeral)
-    private let repo = "ac54u-mobile/Orbix"
+    private let repo = "zwthys-cyber/box"
 
     /// - Parameter force: 用户手动触发时传 true，跳过 30 分钟缓存直接请求
     func check(force: Bool = false) async -> UpdateCheck {
@@ -14,18 +14,16 @@ actor UpdateService {
         if !force,
            let lastCheck = PersistenceService.shared.lastUpdateCheckTime,
            Date().timeIntervalSince(lastCheck) < UpdateConstants.checkCacheInterval,
-           let cachedTag = PersistenceService.shared.cachedUpdateTag {
-            let cachedVersion = cachedTag.trimmingCharacters(in: CharacterSet(charactersIn: "vV"))
-            return UpdateCheck(
-                hasUpdate: cachedVersion.compare(currentVersion, options: .numeric) == .orderedDescending,
-                currentVersion: currentVersion,
-                latest: nil,
-                error: nil
-            )
+           let data = UserDefaults.standard.data(forKey: "cached_release_zwthys_box"),
+           let release = try? JSONDecoder().decode(AppRelease.self, from: data) {
+            let newer = release.version.trimmingCharacters(in: CharacterSet(charactersIn: "vV"))
+                .compare(currentVersion, options: .numeric) == .orderedDescending
+            return newer ? .available(currentVersion, release: release) : .upToDate(currentVersion)
         }
 
         do {
             guard let release = try await fetchLatest() else {
+                UserDefaults.standard.removeObject(forKey: "cached_release_zwthys_box")
                 PersistenceService.shared.lastUpdateCheckTime = Date()
                 return .upToDate(currentVersion)
             }
@@ -58,7 +56,9 @@ actor UpdateService {
             throw UpdateError.fetchFailed("HTTP \(httpResp.statusCode)")
         }
 
-        return try JSONDecoder().decode(AppRelease.self, from: data)
+        let release = try JSONDecoder().decode(AppRelease.self, from: data)
+        UserDefaults.standard.set(data, forKey: "cached_release_zwthys_box")
+        return release
     }
 
     func downloadIpa(_ release: AppRelease, progressHandler: ((Double) -> Void)? = nil) async throws -> URL {
@@ -69,27 +69,18 @@ actor UpdateService {
         let tempDir = FileManager.default.temporaryDirectory
         let destUrl = tempDir.appendingPathComponent("Orbix-\(release.version).ipa")
 
-        let req = URLRequest(url: ipaUrl)
-        let (bytes, response) = try await session.bytes(for: req)
-
-        guard let httpResp = response as? HTTPURLResponse, httpResp.statusCode == 200 else {
+        progressHandler?(0)
+        // URLSession writes to a temporary file; no per-byte main-thread tasks or whole-IPA buffer.
+        let delegate = UpdateDownloadProgress(onProgress: progressHandler)
+        let (temporaryURL, response) = try await session.download(for: URLRequest(url: ipaUrl), delegate: delegate)
+        guard let http = response as? HTTPURLResponse, http.statusCode == 200 else {
             throw UpdateError.downloadFailed
         }
-
-        let expectedSize = httpResp.expectedContentLength
-        var downloaded: Int64 = 0
-        var fileData = Data()
-
-        for try await byte in bytes {
-            fileData.append(byte)
-            downloaded += 1
-            if expectedSize > 0 {
-                let progress = Double(downloaded) / Double(expectedSize)
-                progressHandler?(progress)
-            }
-        }
-
-        try fileData.write(to: destUrl)
+        let size = (try FileManager.default.attributesOfItem(atPath: temporaryURL.path)[.size] as? NSNumber)?.int64Value ?? 0
+        if let expected = release.ipaSize, expected > 0, size != expected { throw UpdateError.downloadFailed }
+        if FileManager.default.fileExists(atPath: destUrl.path) { try FileManager.default.removeItem(at: destUrl) }
+        try FileManager.default.moveItem(at: temporaryURL, to: destUrl)
+        progressHandler?(1)
         return destUrl
     }
 }

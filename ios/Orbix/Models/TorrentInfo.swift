@@ -576,7 +576,7 @@ struct SyncMainData: Codable {
 
     init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
-        torrents = try? c.decode([String: TorrentInfo].self, forKey: .torrents)
+        torrents = try c.decodeIfPresent([String: TorrentInfo].self, forKey: .torrents)
         serverState = try? c.decode(ServerState.self, forKey: .serverState)
         rid = try? c.decode(Int.self, forKey: .rid)
     }

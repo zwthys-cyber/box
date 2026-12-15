@@ -18,6 +18,49 @@ permissions:
   actions: read
 
 jobs:
+  test-ios:
+    name: iOS regression tests
+    runs-on: macos-15
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v7
+      - name: Install XcodeGen
+        env:
+          HOMEBREW_NO_AUTO_UPDATE: 1
+        run: brew install xcodegen
+      - run: xcodegen generate
+      - name: Run regression tests on an available iPhone simulator
+        shell: bash
+        run: |
+          set -euo pipefail
+          device=$(xcrun simctl list devices available -j | python3 -c 'import json,sys; d=json.load(sys.stdin); print(next(v["udid"] for k,vs in d["devices"].items() if "iOS" in k for v in vs if v["name"].startswith("iPhone")))')
+          xcodebuild test -project Orbix.xcodeproj -scheme Orbix \
+            -destination "platform=iOS Simulator,id=$device" \
+            -parallel-testing-enabled NO \
+            -resultBundlePath TestResults.xcresult \
+            CODE_SIGNING_ALLOWED=NO 2>&1 | tee test.log
+      - name: Upload test results
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: Orbix-Regression-Test-Results
+          path: |
+            TestResults.xcresult
+            test.log
+          if-no-files-found: ignore
+
+  test-subtitle:
+    name: Subtitle API regression tests
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.12'
+      - run: pip install fastapi requests httpx uvicorn
+      - run: python -m unittest discover -s server/subtitle/tests -v
+
   build-ios:
     strategy:
       fail-fast: false
@@ -97,7 +140,7 @@ jobs:
 
   verify-ipa:
     name: Verify downloadable IPA
-    needs: build-ios
+    needs: [build-ios, test-ios, test-subtitle]
     if: always() && !cancelled()
     runs-on: ubuntu-latest
     timeout-minutes: 5
@@ -107,9 +150,13 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           REPOSITORY: ${{ github.repository }}
           RUN_ID: ${{ github.run_id }}
+          IOS_TESTS: ${{ needs.test-ios.result }}
+          SUBTITLE_TESTS: ${{ needs.test-subtitle.result }}
         shell: bash
         run: |
           set -euo pipefail
+          test "$IOS_TESTS" = success
+          test "$SUBTITLE_TESTS" = success
           count=$(gh api "repos/$REPOSITORY/actions/runs/$RUN_ID/artifacts" --jq '[.artifacts[] | select(.name | startswith("Orbix-Unsigned-IPA-")) | select(.expired == false)] | length')
           if [ "$count" -lt 1 ]; then
             echo "::error::No IPA was produced. Inspect both macOS job errors."

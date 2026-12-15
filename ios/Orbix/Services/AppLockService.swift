@@ -5,6 +5,7 @@ import LocalAuthentication
 final class AppLockService: ObservableObject {
     static let shared = AppLockService()
 
+    @Published var isObscured = false
     @Published var isLocked: Bool
     @Published var isEnabled: Bool {
         didSet {
@@ -19,7 +20,9 @@ final class AppLockService: ObservableObject {
     }
 
     var hasFaceID: Bool {
-        LAContext().biometryType == .faceID
+        let context = LAContext()
+        _ = context.canEvaluatePolicy(.deviceOwnerAuthenticationWithBiometrics, error: nil)
+        return context.biometryType == .faceID
     }
 
     private init() {
@@ -30,6 +33,10 @@ final class AppLockService: ObservableObject {
     }
 
     private func observeLifecycle() {
+        NotificationCenter.default.addObserver(self, selector: #selector(willResignActive),
+                                              name: UIApplication.willResignActiveNotification, object: nil)
+        NotificationCenter.default.addObserver(self, selector: #selector(didBecomeActive),
+                                              name: UIApplication.didBecomeActiveNotification, object: nil)
         NotificationCenter.default.addObserver(
             self,
             selector: #selector(didEnterBackground),
@@ -43,6 +50,9 @@ final class AppLockService: ObservableObject {
             object: nil
         )
     }
+
+    @objc private func willResignActive() { isObscured = isEnabled }
+    @objc private func didBecomeActive() { isObscured = false }
 
     @objc private func didEnterBackground() {
         guard isEnabled else { return }
@@ -100,6 +110,9 @@ struct AppLockGate<Content: View>: View {
     var body: some View {
         ZStack {
             content
+            if appLock.isObscured {
+                Color(.systemBackground).ignoresSafeArea().zIndex(101)
+            }
             if appLock.isLocked {
                 LockScreen()
                     .transition(.opacity.animation(.easeInOut(duration: 0.3)))

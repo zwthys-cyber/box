@@ -7,6 +7,7 @@ struct ServerSelectionView: View {
     @State private var isConnecting = false
     @State private var showLogin = false
     @State private var showManagement = false
+    @State private var connectionError: String?
 
     var body: some View {
         ZStack {
@@ -69,6 +70,9 @@ struct ServerSelectionView: View {
                 connect(server)
             })
         }
+        .alert("连接失败", isPresented: Binding(get: { connectionError != nil }, set: { if !$0 { connectionError = nil } })) {
+            Button("好", role: .cancel) { connectionError = nil }
+        } message: { Text(connectionError ?? "") }
         .connectingDialog(isPresented: $isConnecting)
     }
 
@@ -88,7 +92,7 @@ struct ServerSelectionView: View {
                 isConnecting = false
                 if result.isSuccess {
                     onConnected()
-                }
+                } else { connectionError = result.message }
             }
         }
     }

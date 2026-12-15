@@ -20,7 +20,7 @@ actor RadarrApi {
             switch self {
             case .notConfigured: return String(localized: "未配置 Radarr 服务器", comment: "Radarr not configured")
             case .unauthorized: return String(localized: "API Key 无效", comment: "Invalid API key")
-            case .noDefaults: return String(localized: "Radarr 缺少质量配置或根目录", comment: "Missing quality profile or root folder")
+            case .noDefaults: return String(localized: "请先选择有效的质量配置和电影目录", comment: "Missing quality profile or root folder")
             case .http(let code): return "HTTP \(code)"
             }
         }
@@ -84,9 +84,9 @@ actor RadarrApi {
         return try JSONDecoder().decode([RadarrRootFolder].self, from: data)
     }
 
-    /// 确保电影在 Radarr 片库中（不存在则以"不监控、不自动下载"方式登记），返回片库 id。
+    /// 确保电影在片库中；新增时使用用户选择的目录、质量和监控设置。
     /// 登记是调用资源搜索接口的前提，不会触发 Radarr 自己下载。
-    func ensureInLibrary(_ movie: RadarrMovie) async throws -> Int {
+    func ensureInLibrary(_ movie: RadarrMovie, qualityProfileId: Int, rootFolderPath: String, monitored: Bool) async throws -> Int {
         if let id = movie.libraryId, id > 0 { return id }
 
         // 可能之前已登记过，先按 tmdbId 查
@@ -98,16 +98,19 @@ actor RadarrApi {
 
         async let profiles = qualityProfiles()
         async let folders = rootFolders()
-        guard let profile = try await profiles.first, let folder = try await folders.first else {
+        guard let profile = try await profiles.first(where: { $0.id == qualityProfileId }),
+              let folder = try await folders.first(where: { $0.path == rootFolderPath }) else {
             throw RadarrError.noDefaults
         }
+        UserDefaults.standard.set(profile.id, forKey: "radarr_quality_profile")
+        UserDefaults.standard.set(folder.path, forKey: "radarr_root_folder")
         let payload: [String: Any] = [
             "title": movie.title,
             "tmdbId": movie.tmdbId,
             "year": movie.year,
             "qualityProfileId": profile.id,
             "rootFolderPath": folder.path,
-            "monitored": false,
+            "monitored": monitored,
             "addOptions": ["searchForMovie": false]
         ]
         let body = try JSONSerialization.data(withJSONObject: payload)
@@ -126,7 +129,7 @@ actor RadarrApi {
         return try JSONDecoder().decode([RadarrRelease].self, from: data)
     }
 
-    /// 让 Radarr 抓取该资源并推送给它配置的下载器（兜底方案，适用于 app 拿不到种子文件的场景）
+    /// 由 Radarr 抓取资源，保留下载分类、历史记录和下载完成后的自动导入。
     func grabRelease(guid: String, indexerId: Int) async throws {
         let payload: [String: Any] = ["guid": guid, "indexerId": indexerId]
         let body = try JSONSerialization.data(withJSONObject: payload)

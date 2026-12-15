@@ -143,7 +143,7 @@ struct LoginView: View {
                 ToolbarItem(placement: .confirmationAction) {
                     Button(OrbixStrings.btnSave) { save() }
                         .fontWeight(.semibold)
-                        .disabled(host.isEmpty || username.isEmpty)
+                        .disabled(buildConfig().url.isEmpty || username.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || Int(port).map { !(1...65535).contains($0) } != false)
                 }
             }
         }
@@ -155,8 +155,7 @@ struct LoginView: View {
         testResult = nil
 
         Task {
-            await QBitApi.shared.setActiveServer(config)
-            let result = await QBitApi.shared.connect()
+            let result = await QBitApi.testConnection(server: config)
             await MainActor.run {
                 isTesting = false
                 withAnimation(.spring) {
@@ -174,9 +173,16 @@ struct LoginView: View {
     private func save() {
         AppHaptics.medium()
         let config = buildConfig()
-        Task { await QBitApi.shared.upsertServer(config) }
-        onSave(config)
-        dismiss()
+        Task {
+            let previous = await QBitApi.shared.loadSavedConfig()
+            if let server, server != config { await QBitApi.shared.removeServer(server) }
+            await QBitApi.shared.upsertServer(config)
+            if previous == server || previous == config, previous != nil {
+                await QBitApi.shared.setActiveServer(config)
+            }
+            onSave(config)
+            dismiss()
+        }
     }
 
     private func buildConfig() -> ServerConfig {

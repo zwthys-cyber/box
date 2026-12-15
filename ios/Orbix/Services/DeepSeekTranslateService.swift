@@ -3,23 +3,25 @@ import Foundation
 actor DeepSeekTranslateService {
     static let shared = DeepSeekTranslateService()
 
-    private let serverURL: String
     private let session: URLSession
 
     private init() {
-        serverURL = "http://152.53.131.108:8899/translate"
         let config = URLSessionConfiguration.default
-        config.timeoutIntervalForRequest = 60
-        config.timeoutIntervalForResource = 120
+        config.timeoutIntervalForRequest = 150
+        config.timeoutIntervalForResource = 300
         session = URLSession(configuration: config)
     }
 
     func translateToChinese(_ text: String) async throws -> String {
         guard !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return text }
 
-        let url = URL(string: serverURL)!
+        let config = SubtitleServiceConfig.load()
+        guard config.isConfigured, let url = URL(string: "\(config.baseURL)/api/translate") else {
+            throw SubtitleServerApi.SubtitleError.notConfigured
+        }
         var request = URLRequest(url: url)
         request.httpMethod = "POST"
+        request.setValue(config.apiKey, forHTTPHeaderField: "X-Api-Key")
         request.setValue("application/json", forHTTPHeaderField: "Content-Type")
 
         let body = ["text": text]
@@ -43,6 +45,7 @@ actor DeepSeekTranslateService {
         onProgress: (@Sendable (Int, Int) async -> Void)? = nil
     ) async throws -> [SRTEntry] {
         guard !entries.isEmpty else { return entries }
+        guard batchSize > 0, maxConcurrent > 0 else { throw TranslateError.parseError }
 
         let total = entries.count
         let batches = stride(from: 0, to: total, by: batchSize).map {
@@ -65,7 +68,7 @@ actor DeepSeekTranslateService {
                     let prompt = await self.buildBatchPrompt(batch)
                     let response = try await self.translateToChinese(prompt)
                     var batchDict: [Int: String] = [:]
-                    await self.parseBatchResponse(response, into: &batchDict, for: batch)
+                    try await self.parseBatchResponse(response, into: &batchDict, for: batch)
                     return (batch.count, batchDict)
                 }
             }
@@ -89,13 +92,13 @@ actor DeepSeekTranslateService {
         }.joined(separator: "\n")
 
         return """
-        将以下日文字幕逐行翻译成简体中文。严格按照编号对应输出每行翻译，格式为「编号. 中文」。不要省略任何行，不要添加解释：
+        自动识别以下字幕的源语言，逐行翻译成简体中文。严格按照编号对应输出每行翻译，格式为「编号. 中文」。不要省略任何行，不要添加解释：
 
         \(lines)
         """
     }
 
-    private func parseBatchResponse(_ response: String, into dict: inout [Int: String], for batch: [SRTEntry]) {
+    private func parseBatchResponse(_ response: String, into dict: inout [Int: String], for batch: [SRTEntry]) throws {
         let lines = response.components(separatedBy: "\n")
         for line in lines {
             guard let dotIndex = line.firstIndex(of: ".") else { continue }
@@ -109,9 +112,7 @@ actor DeepSeekTranslateService {
             dict[entry.index] = text
         }
 
-        for entry in batch where dict[entry.index] == nil {
-            dict[entry.index] = entry.text
-        }
+        guard batch.allSatisfy({ dict[$0.index] != nil }) else { throw TranslateError.parseError }
     }
 }
 

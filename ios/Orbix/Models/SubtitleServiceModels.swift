@@ -5,15 +5,17 @@ import Foundation
 struct SubtitleServiceConfig: Equatable {
     var host: String = ""
     var port: Int = 8788
+    var https: Bool = false
     var apiKey: String = ""
 
     var isConfigured: Bool { !host.isEmpty && !apiKey.isEmpty }
-    var baseURL: String { "http://\(host):\(port)" }
+    var baseURL: String { QBitApi.buildUrl(host: host, port: port, https: https) }
 
     static func load() -> SubtitleServiceConfig {
         SubtitleServiceConfig(
             host: PersistenceService.shared.subtitleHost,
             port: PersistenceService.shared.subtitlePort,
+            https: UserDefaults.standard.bool(forKey: "subtitle_https"),
             apiKey: KeychainService.loadString(forKey: "subtitle_api_key") ?? ""
         )
     }
@@ -21,6 +23,7 @@ struct SubtitleServiceConfig: Equatable {
     func save() {
         PersistenceService.shared.subtitleHost = host
         PersistenceService.shared.subtitlePort = port
+        UserDefaults.standard.set(https, forKey: "subtitle_https")
         KeychainService.saveString(apiKey, forKey: "subtitle_api_key")
     }
 }

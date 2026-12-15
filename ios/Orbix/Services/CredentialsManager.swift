@@ -124,45 +124,11 @@ final class CredentialsManager: ObservableObject {
         username: String = "",
         password: String = ""
     ) async -> TestResult {
-        let cleanHost = host
-            .replacingOccurrences(of: "https://", with: "")
-            .replacingOccurrences(of: "http://", with: "")
-            .trimmingCharacters(in: CharacterSet(charactersIn: "/ "))
-        let scheme = https ? "https" : "http"
-        let base = "\(scheme)://\(cleanHost):\(port)"
-
-        let endpoint = "\(base)/api/v2/auth/login"
-        let httpMethod = "POST"
-        var headers: [String: String] = [:]
-        headers["Content-Type"] = "application/x-www-form-urlencoded"
-        let allowed = CharacterSet(charactersIn: "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-._~")
-        let encUser = username.addingPercentEncoding(withAllowedCharacters: allowed) ?? ""
-        let encPass = password.addingPercentEncoding(withAllowedCharacters: allowed) ?? ""
-        headers["Origin"] = base
-        headers["Referer"] = "\(base)/"
-        let body = "username=\(encUser)&password=\(encPass)".data(using: .utf8)
-
-        guard let url = URL(string: endpoint) else { return .invalidHost }
-
-        var req = URLRequest(url: url)
-        req.httpMethod = httpMethod
-        req.timeoutInterval = NetworkTimeout.login
-        for (k, v) in headers { req.setValue(v, forHTTPHeaderField: k) }
-        req.httpBody = body
-
-        do {
-            let (_, response) = try await URLSession.shared.data(for: req)
-            guard let http = response as? HTTPURLResponse else { return .unknown(OrbixStrings.connUnknown) }
-            if http.statusCode == 200 || http.statusCode == 204 {
-                return https ? .ok : .okInsecure
-            }
-            if http.statusCode == 401 || http.statusCode == 403 { return .authFailed }
-            return .unknown(String(format: OrbixStrings.connServerReturn, http.statusCode, endpoint))
-        } catch let err as URLError {
-            if err.code == .timedOut { return .timeout }
-            return .unknown(String(format: OrbixStrings.connUnableConnect, endpoint, err.localizedDescription))
-        } catch {
-            return .unknown(error.localizedDescription)
-        }
+        let config = ServerConfig(name: host, host: host, port: port, username: username, password: password, https: https)
+        guard !config.url.isEmpty else { return .invalidHost }
+        let result = await QBitApi.testConnection(server: config)
+        if result.isSuccess { return https ? .ok : .okInsecure }
+        if result.status == .authFailed { return .authFailed }
+        return .unknown(result.message)
     }
 }

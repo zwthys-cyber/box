@@ -53,8 +53,9 @@ struct ServerManagementView: View {
                                 }
                         }
                         .onDelete { indexSet in
-                            for idx in indexSet {
-                                Task { await QBitApi.shared.removeServer(servers[idx]) }
+                            let removed = indexSet.map { servers[$0] }
+                            Task {
+                                for server in removed { await QBitApi.shared.removeServer(server) }
                             }
                             servers.remove(atOffsets: indexSet)
                         }
