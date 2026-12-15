@@ -15,10 +15,16 @@ concurrency:
 
 permissions:
   contents: write
+  actions: read
 
 jobs:
   build-ios:
-    runs-on: macos-15
+    strategy:
+      fail-fast: false
+      matrix:
+        runner: [macos-15, macos-26]
+    runs-on: ${{ matrix.runner }}
+    continue-on-error: true
     timeout-minutes: 30
 
     steps:
@@ -68,7 +74,7 @@ jobs:
       - name: Upload IPA Artifact
         uses: actions/upload-artifact@v7
         with:
-          name: Orbix-Unsigned-IPA
+          name: Orbix-Unsigned-IPA-${{ matrix.runner }}
           path: Orbix.ipa
           if-no-files-found: error
           retention-days: 14
@@ -77,14 +83,36 @@ jobs:
         if: always()
         uses: actions/upload-artifact@v7
         with:
-          name: Orbix-Build-Log
+          name: Orbix-Build-Log-${{ matrix.runner }}
           path: build.log
           if-no-files-found: ignore
           retention-days: 7
 
       - name: Publish Release (on tag)
-        if: startsWith(github.ref, 'refs/tags/v')
+        if: startsWith(github.ref, 'refs/tags/v') && matrix.runner == 'macos-26'
         uses: softprops/action-gh-release@v3
         with:
           files: Orbix.ipa
           generate_release_notes: true
+
+  verify-ipa:
+    name: Verify downloadable IPA
+    needs: build-ios
+    if: always() && !cancelled()
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Require an IPA artifact from at least one macOS build
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPOSITORY: ${{ github.repository }}
+          RUN_ID: ${{ github.run_id }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          count=$(gh api "repos/$REPOSITORY/actions/runs/$RUN_ID/artifacts" --jq '[.artifacts[] | select(.name | startswith("Orbix-Unsigned-IPA-")) | select(.expired == false)] | length')
+          if [ "$count" -lt 1 ]; then
+            echo "::error::No IPA was produced. Inspect both macOS job errors."
+            exit 1
+          fi
+          echo "Found $count downloadable IPA artifact(s)." >> "$GITHUB_STEP_SUMMARY"
