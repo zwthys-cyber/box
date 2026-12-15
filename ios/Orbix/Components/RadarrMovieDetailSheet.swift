@@ -19,6 +19,12 @@ struct RadarrMovieDetailSheet: View {
     @State private var selectedQuality = 0
     @State private var selectedFolder = ""
     @State private var monitorMovie = true
+    @State private var registeredMovieID: Int?
+    @State private var releaseSearchTask: Task<Void, Never>?
+    @State private var searchPhase: MovieReleaseSearch.Phase = .registering
+    @State private var isLoadingDefaults = true
+    @State private var showDeleteMovie = false
+    @State private var isDeletingMovie = false
 
     var body: some View {
         NavigationStack {
@@ -58,6 +64,14 @@ struct RadarrMovieDetailSheet: View {
                 }
 
                 infoSection
+                if removableMovieID != nil {
+                    Section {
+                        Button(role: .destructive) { showDeleteMovie = true } label: {
+                            Label(isDeletingMovie ? "正在移除电影…" : "从 Radarr 移除电影", systemImage: "trash")
+                        }
+                        .disabled(isDeletingMovie || isSearchingReleases)
+                    }
+                }
             }
             .listStyle(.insetGrouped)
             .navigationTitle(movie.title)
@@ -68,7 +82,13 @@ struct RadarrMovieDetailSheet: View {
                 }
             }
         }
+        .sheet(isPresented: $showDeleteMovie) {
+            RadarrDeleteMovieSheet(title: movie.title) { deleteFiles, exclude in
+                removeMovie(deleteFiles: deleteFiles, addImportExclusion: exclude)
+            }
+        }
         .task { await loadDefaults() }
+        .onDisappear { releaseSearchTask?.cancel() }
         .alert("该资源被 Radarr 拒绝", isPresented: $showRejectionConfirmation) {
             Button("取消", role: .cancel) { pendingRelease = nil }
             Button("确认尝试下载") {
@@ -156,27 +176,32 @@ struct RadarrMovieDetailSheet: View {
                     ContentUnavailableView {
                         Label(String(localized: "未找到可下载资源", comment: "No releases found"), systemImage: "magnifyingglass")
                     } description: {
-                        Text(String(localized: "各索引器均无该电影的资源", comment: "No releases description"))
+                        Text(String(localized: "本次搜索未返回可用资源，可稍后重新搜索。", comment: "No releases description"))
                     }
                 } else {
                     ForEach(releases) { release in
                         releaseRow(release)
                     }
                 }
+                Button("重新搜索资源") {
+                    self.releases = nil
+                    searchReleases()
+                }
+                .disabled(isSearchingReleases || isDeletingMovie)
             } else {
                 Button {
                     searchReleases()
                 } label: {
                     HStack {
-                        Label(String(localized: "搜索下载资源", comment: "Search releases"), systemImage: "magnifyingglass")
+                        Label(isLoadingDefaults ? "正在读取电影配置…" : (isSearchingReleases ? searchPhase.title : String(localized: "搜索下载资源", comment: "Search releases")), systemImage: "magnifyingglass")
                             .fontWeight(.semibold)
                         Spacer()
-                        if isSearchingReleases {
+                        if isSearchingReleases || isLoadingDefaults {
                             ProgressView()
                         }
                     }
                 }
-                .disabled(isSearchingReleases)
+                .disabled(isSearchingReleases || isLoadingDefaults || isDeletingMovie)
 
                 if let releaseError {
                     Label(releaseError, systemImage: "xmark.circle.fill")
@@ -191,7 +216,7 @@ struct RadarrMovieDetailSheet: View {
         } footer: {
             if releases == nil {
                 Text(isSearchingReleases
-                     ? String(localized: "正在通过 Radarr 的索引器搜索，可能需要几十秒…", comment: "Searching releases hint")
+                     ? "登记完成后将自动继续搜索，请等待，无需再次点击。"
                      : String(localized: "通过 Radarr 搜索并下载，完成后由 Radarr 自动导入电影目录", comment: "Release search footer"))
             }
         }
@@ -272,10 +297,14 @@ struct RadarrMovieDetailSheet: View {
     }
 
     private func loadDefaults() async {
+        isLoadingDefaults = true
+        defer { isLoadingDefaults = false }
         do {
+            async let libraryID = RadarrApi.shared.existingMovieID(tmdbId: movie.tmdbId)
             async let profiles = RadarrApi.shared.qualityProfiles()
             async let folders = RadarrApi.shared.rootFolders()
             let (p, f) = try await (profiles, folders)
+            registeredMovieID = (try? await libraryID) ?? movie.libraryId
             qualityProfiles = p
             rootFolders = f
             let defaults = UserDefaults.standard
@@ -289,24 +318,70 @@ struct RadarrMovieDetailSheet: View {
     // MARK: - Search Releases
 
     private func searchReleases() {
+        guard !isSearchingReleases, !isLoadingDefaults, !isDeletingMovie else { return }
         isSearchingReleases = true
+        searchPhase = registeredMovieID == nil ? .registering : .searching
         releaseError = nil
         AppHaptics.light()
-        Task {
+        let knownID = registeredMovieID
+        let selectedMovie = movie
+        let quality = selectedQuality
+        let folder = selectedFolder
+        let monitored = monitorMovie
+        releaseSearchTask = Task {
             do {
-                let movieId = try await RadarrApi.shared.ensureInLibrary(movie, qualityProfileId: selectedQuality,
-                                                                         rootFolderPath: selectedFolder, monitored: monitorMovie)
-                let found = try await RadarrApi.shared.releases(movieId: movieId)
+                let result = try await MovieReleaseSearch.run(
+                    register: {
+                        if let knownID { return knownID }
+                        return try await RadarrApi.shared.ensureInLibrary(selectedMovie, qualityProfileId: quality,
+                                                                          rootFolderPath: folder, monitored: monitored)
+                    },
+                    fetch: { try await RadarrApi.shared.releases(movieId: $0) },
+                    onMovieReady: { id in await MainActor.run { registeredMovieID = id } },
+                    onPhase: { phase in await MainActor.run { searchPhase = phase } }
+                )
+                try Task.checkCancellation()
                 await MainActor.run {
-                    releases = found
+                    releases = result.releases
                         .filter { $0.isTorrent && $0.indexerId != nil }
                         .sorted { ($0.seeders ?? 0) > ($1.seeders ?? 0) }
                     isSearchingReleases = false
                 }
+            } catch is CancellationError {
+                await MainActor.run { isSearchingReleases = false }
             } catch {
                 await MainActor.run {
                     isSearchingReleases = false
                     releaseError = error.localizedDescription
+                    AppHaptics.error()
+                }
+            }
+        }
+    }
+
+    private var removableMovieID: Int? {
+        if let registeredMovieID { return registeredMovieID }
+        guard let id = movie.libraryId, id > 0 else { return nil }
+        return id
+    }
+
+    private func removeMovie(deleteFiles: Bool, addImportExclusion: Bool) {
+        guard let id = removableMovieID, !isDeletingMovie else { return }
+        isDeletingMovie = true
+        Task {
+            do {
+                try await RadarrApi.shared.deleteMovie(id: id, deleteFiles: deleteFiles, addImportExclusion: addImportExclusion)
+                await MainActor.run {
+                    isDeletingMovie = false
+                    AppHaptics.success()
+                    NotificationCenter.default.post(name: Notification.Name("orbix.radarrLibraryChanged"), object: nil)
+                    dismiss()
+                }
+            } catch {
+                await MainActor.run {
+                    isDeletingMovie = false
+                    errorMessage = error.localizedDescription
+                    showErrorToast = true
                     AppHaptics.error()
                 }
             }

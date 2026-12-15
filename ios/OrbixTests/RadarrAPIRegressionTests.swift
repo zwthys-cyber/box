@@ -1,0 +1,82 @@
+import XCTest
+@testable import Orbix
+
+private final class RadarrStubProtocol: URLProtocol {
+    static var reply: (URLRequest) throws -> (Int, String) = { _ in (500, "") }
+    override class func canInit(with request: URLRequest) -> Bool { true }
+    override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
+    override func startLoading() {
+        do {
+            let (code, body) = try Self.reply(request)
+            let response = HTTPURLResponse(url: request.url!, statusCode: code, httpVersion: nil, headerFields: nil)!
+            client?.urlProtocol(self, didReceive: response, cacheStoragePolicy: .notAllowed)
+            client?.urlProtocol(self, didLoad: Data(body.utf8))
+            client?.urlProtocolDidFinishLoading(self)
+        } catch { client?.urlProtocol(self, didFailWithError: error) }
+    }
+    override func stopLoading() {}
+}
+
+final class RadarrAPIRegressionTests: XCTestCase {
+    private func api() -> RadarrApi {
+        let config = URLSessionConfiguration.ephemeral
+        config.protocolClasses = [RadarrStubProtocol.self]
+        return RadarrApi(session: URLSession(configuration: config),
+                         config: RadarrConfig(host: "example.test", port: 7878, https: false, apiKey: "test-key"))
+    }
+
+    func testRemovingMovieKeepsFilesByDefault() async throws {
+        var captured: URLRequest?
+        RadarrStubProtocol.reply = { request in captured = request; return (204, "") }
+        try await api().deleteMovie(id: 42)
+        let request = try XCTUnwrap(captured)
+        XCTAssertEqual(request.httpMethod, "DELETE")
+        XCTAssertEqual(request.url?.path, "/api/v3/movie/42")
+        let query = URLComponents(url: request.url!, resolvingAgainstBaseURL: false)!.queryItems!
+        XCTAssertEqual(query.first { $0.name == "deleteFiles" }?.value, "false")
+        XCTAssertEqual(query.first { $0.name == "addImportExclusion" }?.value, "false")
+        XCTAssertEqual(request.value(forHTTPHeaderField: "X-Api-Key"), "test-key")
+    }
+
+    func testFileDeletionAndExclusionRequireExplicitFlags() async throws {
+        var captured: URLRequest?
+        RadarrStubProtocol.reply = { request in captured = request; return (200, "") }
+        try await api().deleteMovie(id: 42, deleteFiles: true, addImportExclusion: true)
+        let request = try XCTUnwrap(captured)
+        let query = URLComponents(url: request.url!, resolvingAgainstBaseURL: false)!.queryItems!
+        XCTAssertEqual(query.first { $0.name == "deleteFiles" }?.value, "true")
+        XCTAssertEqual(query.first { $0.name == "addImportExclusion" }?.value, "true")
+    }
+
+    func testFailedDeleteIsReported() async {
+        RadarrStubProtocol.reply = { _ in (500, "") }
+        do {
+            try await api().deleteMovie(id: 42)
+            XCTFail("Deletion falsely succeeded")
+        } catch {}
+    }
+
+    func testRegistrationTimeoutRecoversExistingIDWithoutPostingTwice() async throws {
+        var postCount = 0
+        RadarrStubProtocol.reply = { request in
+            switch request.url!.lastPathComponent {
+            case "qualityprofile": return (200, #"[{"id":1,"name":"HD"}]"#)
+            case "rootfolder": return (200, #"[{"id":1,"path":"/movies"}]"#)
+            case "movie":
+                if request.httpMethod == "POST" {
+                    postCount += 1
+                    throw URLError(.timedOut)
+                }
+                if postCount > 0 {
+                    return (200, #"[{"id":42,"title":"Film","year":2023,"tmdbId":7}]"#)
+                }
+                return (200, "[]")
+            default: return (404, "")
+            }
+        }
+        let movie = try JSONDecoder().decode(RadarrMovie.self, from: Data(#"{"title":"Film","year":2023,"tmdbId":7}"#.utf8))
+        let id = try await api().ensureInLibrary(movie, qualityProfileId: 1, rootFolderPath: "/movies", monitored: true)
+        XCTAssertEqual(id, 42)
+        XCTAssertEqual(postCount, 1)
+    }
+}

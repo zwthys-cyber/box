@@ -14,7 +14,8 @@ final class ImageCache {
     }
 
     func set(_ key: String, image: UIImage) {
-        cache.setObject(image, forKey: key as NSString)
+        let pixels = image.size.width * image.scale * image.size.height * image.scale
+        cache.setObject(image, forKey: key as NSString, cost: Int(pixels * 4))
     }
 
     func removeAll() {

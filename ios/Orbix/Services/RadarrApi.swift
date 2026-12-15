@@ -2,13 +2,15 @@ import Foundation
 
 actor RadarrApi {
     static let shared = RadarrApi()
-    private init() {}
+    private let session: URLSession
+    private let configuredOverride: RadarrConfig?
 
-    private let session: URLSession = {
+    init(session: URLSession? = nil, config: RadarrConfig? = nil) {
         let cfg = URLSessionConfiguration.ephemeral
         cfg.timeoutIntervalForRequest = 15
-        return URLSession(configuration: cfg)
-    }()
+        self.session = session ?? URLSession(configuration: cfg)
+        self.configuredOverride = config
+    }
 
     enum RadarrError: LocalizedError {
         case notConfigured
@@ -34,7 +36,7 @@ actor RadarrApi {
         timeout: TimeInterval = 15,
         config overrideConfig: RadarrConfig? = nil
     ) async throws -> Data {
-        let config = overrideConfig ?? RadarrConfig.load()
+        let config = overrideConfig ?? configuredOverride ?? RadarrConfig.load()
         guard config.isConfigured else { throw RadarrError.notConfigured }
 
         var comps = URLComponents(string: "\(config.baseURL)/api/v3/\(path)")
@@ -53,8 +55,8 @@ actor RadarrApi {
         let (data, response) = try await session.data(for: req)
         guard let http = response as? HTTPURLResponse else { throw URLError(.badServerResponse) }
         switch http.statusCode {
-        case 200, 201: return data
-        case 401: throw RadarrError.unauthorized
+        case 200...299: return data
+        case 401, 403: throw RadarrError.unauthorized
         default: throw RadarrError.http(http.statusCode)
         }
     }
@@ -70,8 +72,32 @@ actor RadarrApi {
 
     /// 按片名搜索电影（TMDB 元数据 + 是否已在片库）
     func lookup(_ term: String) async throws -> [RadarrMovie] {
-        let data = try await request("movie/lookup", query: [URLQueryItem(name: "term", value: term)])
+        let data = try await request("movie/lookup", query: [URLQueryItem(name: "term", value: term)], timeout: 60)
         return try JSONDecoder().decode([RadarrMovie].self, from: data)
+    }
+
+    func posterCatalog() async throws -> MoviePosterCatalog {
+        async let libraryData = request("movie", timeout: 60)
+        async let queueData = try? request("queue", query: [
+            URLQueryItem(name: "page", value: "1"), URLQueryItem(name: "pageSize", value: "1000")
+        ], timeout: 30)
+        async let historyData = try? request("history", query: [
+            URLQueryItem(name: "page", value: "1"), URLQueryItem(name: "pageSize", value: "100"),
+            URLQueryItem(name: "sortKey", value: "date"), URLQueryItem(name: "sortDirection", value: "descending")
+        ], timeout: 30)
+        let data = try await libraryData
+        let movies = try JSONDecoder().decode([RadarrMovie].self, from: data)
+        var ids: [String: Int] = [:]
+        // Prefer current queue associations over old history records.
+        for data in [await historyData, await queueData] {
+            guard let data, let page = try? JSONDecoder().decode(RadarrDownloadPage.self, from: data) else { continue }
+            for record in page.records.reversed() {
+                if let hash = record.downloadId, let movieID = record.movieId {
+                    ids[hash.lowercased()] = movieID
+                }
+            }
+        }
+        return MoviePosterCatalog(movies: movies, movieIDsByHash: ids)
     }
 
     func qualityProfiles() async throws -> [RadarrQualityProfile] {
@@ -90,11 +116,7 @@ actor RadarrApi {
         if let id = movie.libraryId, id > 0 { return id }
 
         // 可能之前已登记过，先按 tmdbId 查
-        if let data = try? await request("movie", query: [URLQueryItem(name: "tmdbId", value: String(movie.tmdbId))]),
-           let existing = try? JSONDecoder().decode([RadarrMovie].self, from: data),
-           let id = existing.first?.libraryId, id > 0 {
-            return id
-        }
+        if let id = try await existingMovieID(tmdbId: movie.tmdbId) { return id }
 
         async let profiles = qualityProfiles()
         async let folders = rootFolders()
@@ -114,9 +136,36 @@ actor RadarrApi {
             "addOptions": ["searchForMovie": false]
         ]
         let body = try JSONSerialization.data(withJSONObject: payload)
-        let data = try await request("movie", method: "POST", body: body)
-        struct Added: Codable { let id: Int }
-        return try JSONDecoder().decode(Added.self, from: data).id
+        do {
+            let data = try await request("movie", method: "POST", body: body, timeout: 90)
+            struct Added: Codable { let id: Int }
+            return try JSONDecoder().decode(Added.self, from: data).id
+        } catch let error as URLError where [.timedOut, .networkConnectionLost].contains(error.code) {
+            // A timed-out POST may already have registered the movie. Recover its ID;
+            // never repeat a non-idempotent add or require a second user tap.
+            for _ in 0..<3 {
+                try Task.checkCancellation()
+                try await Task.sleep(nanoseconds: 1_000_000_000)
+                if let id = try? await existingMovieID(tmdbId: movie.tmdbId) { return id }
+            }
+            throw error
+        }
+    }
+
+    func existingMovieID(tmdbId: Int) async throws -> Int? {
+        let data = try await request("movie", query: [URLQueryItem(name: "tmdbId", value: String(tmdbId))], timeout: 60)
+        let existing = try JSONDecoder().decode([RadarrMovie].self, from: data)
+        guard let id = existing.first?.libraryId, id > 0 else { return nil }
+        return id
+    }
+
+    /// The default removes only the record. File deletion is always an explicit opt-in.
+    func deleteMovie(id: Int, deleteFiles: Bool = false, addImportExclusion: Bool = false) async throws {
+        guard id > 0 else { throw URLError(.badURL) }
+        _ = try await request("movie/\(id)", query: [
+            URLQueryItem(name: "deleteFiles", value: deleteFiles ? "true" : "false"),
+            URLQueryItem(name: "addImportExclusion", value: addImportExclusion ? "true" : "false")
+        ], method: "DELETE", timeout: 60)
     }
 
     /// 通过 Radarr 的索引器交互式搜索电影的下载资源（可能需要几十秒）

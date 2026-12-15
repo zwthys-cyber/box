@@ -44,6 +44,7 @@ struct RadarrMovie: Codable, Identifiable, Equatable {
     let hasFile: Bool?
     let images: [RadarrImage]?
     let originalTitle: String?
+    let alternateTitles: [RadarrAlternateTitle]?
     let studio: String?
 
     var id: Int { tmdbId }
@@ -61,7 +62,7 @@ struct RadarrMovie: Codable, Identifiable, Equatable {
 
     enum CodingKeys: String, CodingKey {
         case libraryId = "id"
-        case title, year, tmdbId, overview, remotePoster, runtime, genres, ratings, hasFile, images, originalTitle, studio
+        case title, year, tmdbId, overview, remotePoster, runtime, genres, ratings, hasFile, images, originalTitle, studio, alternateTitles
     }
 
     static func == (lhs: RadarrMovie, rhs: RadarrMovie) -> Bool {
@@ -148,4 +149,22 @@ struct RadarrReleaseQuality: Codable {
 
 struct RadarrReleaseQualityInner: Codable {
     let name: String?
+}
+
+struct RadarrAlternateTitle: Codable {
+    let title: String
+}
+
+struct RadarrDownloadPage: Decodable {
+    let records: [RadarrDownloadRecord]
+}
+
+struct RadarrDownloadRecord: Decodable {
+    let movieId: Int?
+    let downloadId: String?
+}
+
+struct MoviePosterCatalog {
+    let movies: [RadarrMovie]
+    let movieIDsByHash: [String: Int]
 }

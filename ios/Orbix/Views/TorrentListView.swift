@@ -86,6 +86,10 @@ struct TorrentListView: View {
             )
             .toolbar { toolbarContent }
             .onAppear { refresh() }
+            .onReceive(NotificationCenter.default.publisher(for: Notification.Name("orbix.radarrLibraryChanged"))) { _ in
+                MoviePosterStore.shared.invalidate()
+                Task { await MoviePosterStore.shared.refresh(for: torrents) }
+            }
             .onReceive(timer) { _ in
                 guard !refreshSuppressed else { return }
                 refresh()
@@ -678,6 +682,7 @@ struct TorrentListView: View {
 
                 await MainActor.run {
                     self.torrents = list
+                    Task { await MoviePosterStore.shared.refresh(for: list) }
                     self.globalDlSpeed = transfer?.dlInfoSpeed ?? 0
                     self.globalUpSpeed = transfer?.upInfoSpeed ?? 0
                     if let p = prefs {
@@ -706,6 +711,7 @@ struct TorrentListView: View {
         let transfer = try? await QBitApi.shared.getTransferInfo()
         await MainActor.run {
             self.torrents = list
+            Task { await MoviePosterStore.shared.refresh(for: list) }
             self.globalDlSpeed = transfer?.dlInfoSpeed ?? 0
             self.globalUpSpeed = transfer?.upInfoSpeed ?? 0
         }

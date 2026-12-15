@@ -20,7 +20,7 @@ on:
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
-  cancel-in-progress: true
+  cancel-in-progress: false
 
 permissions:
   contents: write
@@ -33,7 +33,14 @@ jobs:
     timeout-minutes: 25
     steps:
       - uses: actions/checkout@v7
+      - name: Restore XcodeGen cache
+        id: xcodegen-cache
+        uses: actions/cache@v6
+        with:
+          path: ${{ runner.temp }}/orbix-tools/xcodegen
+          key: orbix-xcodegen-2.49.1-universal-85a9fc411a8d0c16
       - name: Install official XcodeGen binary
+        if: steps.xcodegen-cache.outputs.cache-hit != 'true'
         shell: bash
         env:
           XCODEGEN_SHA256: 85a9fc411a8d0c1679093b9cd56f6cc4d6b360758eb8a0819cc730e10730f63b
@@ -43,9 +50,25 @@ jobs:
           curl --fail --location --retry 3 --output "$archive" https://github.com/yonaskolb/XcodeGen/releases/download/2.49.1/xcodegen.zip
           printf '%s  %s\n' "$XCODEGEN_SHA256" "$archive" | shasum -a 256 -c -
           unzip -q "$archive" -d "$RUNNER_TEMP/orbix-tools"
+      - name: Enable XcodeGen
+        shell: bash
+        run: |
           echo "$RUNNER_TEMP/orbix-tools/xcodegen/bin" >> "$GITHUB_PATH"
           "$RUNNER_TEMP/orbix-tools/xcodegen/bin/xcodegen" --version
+      - name: Identify Xcode toolchain
+        id: toolchain
+        shell: bash
+        run: |
+          fingerprint=$(xcodebuild -version | shasum -a 256 | cut -d ' ' -f 1)
+          echo "key=$fingerprint" >> "$GITHUB_OUTPUT"
       - run: xcodegen generate
+      - name: Restore simulator build cache
+        uses: actions/cache@v6
+        with:
+          path: build-simulator
+          key: orbix-simulator-${{ runner.os }}-${{ runner.arch }}-${{ steps.toolchain.outputs.key }}-${{ hashFiles('project.yml', 'ios/**') }}
+          restore-keys: |
+            orbix-simulator-${{ runner.os }}-${{ runner.arch }}-${{ steps.toolchain.outputs.key }}-
       - name: Run regression tests on an available iPhone simulator
         shell: bash
         run: |
@@ -54,6 +77,7 @@ jobs:
           xcodebuild test -project Orbix.xcodeproj -scheme Orbix \
             -destination "platform=iOS Simulator,id=$device" \
             -parallel-testing-enabled NO \
+            -derivedDataPath build-simulator \
             -resultBundlePath TestResults.xcresult \
             CODE_SIGNING_ALLOWED=NO 2>&1 | tee test.log
       - name: Upload test results
@@ -91,7 +115,14 @@ jobs:
           xcodebuild -version
           xcrun --sdk iphoneos --show-sdk-version
 
+      - name: Restore XcodeGen cache
+        id: xcodegen-cache
+        uses: actions/cache@v6
+        with:
+          path: ${{ runner.temp }}/orbix-tools/xcodegen
+          key: orbix-xcodegen-2.49.1-universal-85a9fc411a8d0c16
       - name: Install official XcodeGen binary
+        if: steps.xcodegen-cache.outputs.cache-hit != 'true'
         shell: bash
         env:
           XCODEGEN_SHA256: 85a9fc411a8d0c1679093b9cd56f6cc4d6b360758eb8a0819cc730e10730f63b
@@ -101,12 +132,28 @@ jobs:
           curl --fail --location --retry 3 --output "$archive" https://github.com/yonaskolb/XcodeGen/releases/download/2.49.1/xcodegen.zip
           printf '%s  %s\n' "$XCODEGEN_SHA256" "$archive" | shasum -a 256 -c -
           unzip -q "$archive" -d "$RUNNER_TEMP/orbix-tools"
+      - name: Enable XcodeGen
+        shell: bash
+        run: |
           echo "$RUNNER_TEMP/orbix-tools/xcodegen/bin" >> "$GITHUB_PATH"
           "$RUNNER_TEMP/orbix-tools/xcodegen/bin/xcodegen" --version
+      - name: Identify Xcode toolchain
+        id: toolchain
+        shell: bash
+        run: |
+          fingerprint=$(xcodebuild -version | shasum -a 256 | cut -d ' ' -f 1)
+          echo "key=$fingerprint" >> "$GITHUB_OUTPUT"
 
       - name: Generate Xcode Project
         run: xcodegen generate
 
+      - name: Restore device build cache
+        uses: actions/cache@v6
+        with:
+          path: build
+          key: orbix-device-${{ runner.os }}-${{ runner.arch }}-${{ steps.toolchain.outputs.key }}-${{ hashFiles('project.yml', 'ios/**') }}
+          restore-keys: |
+            orbix-device-${{ runner.os }}-${{ runner.arch }}-${{ steps.toolchain.outputs.key }}-
       - name: Build iOS (Unsigned)
         shell: bash
         run: |

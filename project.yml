@@ -33,10 +33,12 @@ targets:
     sources:
       - path: ios/OrbixTests
         type: group
+        excludes:
+          - Info.plist
     settings:
       GENERATE_INFOPLIST_FILE: "YES"
       PRODUCT_BUNDLE_IDENTIFIER: com.orbix.tests
-      INFOPLIST_FILE: ""
+      INFOPLIST_FILE: ios/OrbixTests/Info.plist
     dependencies:
       - target: Orbix
 

@@ -4,14 +4,14 @@ import SwiftUI
 
 struct TorrentRow: View {
     let torrent: TorrentInfo
+    @ObservedObject private var posters = MoviePosterStore.shared
     @ObservedObject private var subtitleBadges = SubtitleBadgeStore.shared
 
     private var hasSubtitle: Bool { subtitleBadges.hashes.contains(torrent.hash) }
 
     var body: some View {
         HStack(alignment: .top, spacing: 12) {
-            StatusIcon(status: torrent.statusBadge)
-                .padding(.top, 2)
+            MoviePosterThumbnail(url: posters.posterURLs[torrent.hash])
 
             VStack(alignment: .leading, spacing: 5) {
                 Text(torrent.name)

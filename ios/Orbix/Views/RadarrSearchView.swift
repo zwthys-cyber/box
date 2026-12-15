@@ -51,6 +51,9 @@ struct RadarrSearchView: View {
             )
             .onChange(of: query) { _, _ in debounceSearch() }
             .onAppear { isConfigured = RadarrConfig.load().isConfigured }
+            .onReceive(NotificationCenter.default.publisher(for: Notification.Name("orbix.radarrLibraryChanged"))) { _ in
+                debounceSearch()
+            }
             .sheet(item: $selectedMovie) { movie in
                 RadarrMovieDetailSheet(movie: movie)
             }
