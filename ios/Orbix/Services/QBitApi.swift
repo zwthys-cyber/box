@@ -174,7 +174,7 @@ actor QBitApi {
                 return ConnectResult(status: .unknown, message: "Invalid response")
             }
 
-            if httpResp.statusCode == 200 {
+            if httpResp.statusCode == 200 || httpResp.statusCode == 204 {
                 let reply = String(data: data, encoding: .utf8)?.trimmingCharacters(in: .whitespacesAndNewlines)
                 if reply == "Fails." { return .authFailed }
                 guard let checkURL = URL(string: "\(server.url)/api/v2/app/version") else {
