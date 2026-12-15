@@ -153,7 +153,7 @@ final class CredentialsManager: ObservableObject {
         do {
             let (_, response) = try await URLSession.shared.data(for: req)
             guard let http = response as? HTTPURLResponse else { return .unknown(OrbixStrings.connUnknown) }
-            if http.statusCode == 200 {
+            if http.statusCode == 200 || http.statusCode == 204 {
                 return https ? .ok : .okInsecure
             }
             if http.statusCode == 401 || http.statusCode == 403 { return .authFailed }
