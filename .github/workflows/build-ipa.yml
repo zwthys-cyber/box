@@ -19,10 +19,16 @@ permissions:
 jobs:
   build-ios:
     runs-on: macos-15
+    timeout-minutes: 30
 
     steps:
       - name: Checkout Repository
         uses: actions/checkout@v7
+
+      - name: Show Xcode Environment
+        run: |
+          xcodebuild -version
+          xcrun --sdk iphoneos --show-sdk-version
 
       - name: Install XcodeGen
         env:
@@ -34,34 +40,46 @@ jobs:
         run: xcodegen generate
 
       - name: Build iOS (Unsigned)
+        shell: bash
         run: |
-          set -o pipefail
+          set -euo pipefail
           xcodebuild build \
             -project Orbix.xcodeproj \
             -scheme Orbix \
+            -destination 'generic/platform=iOS' \
             -sdk iphoneos \
             -configuration Release \
             CODE_SIGN_IDENTITY="" \
             CODE_SIGNING_ALLOWED="NO" \
             CODE_SIGNING_REQUIRED="NO" \
-            -derivedDataPath build 2>&1 | tee build.log | xcpretty --simple --color || {
-              echo "Build failed. Full log:"
-              tail -n 100 build.log
-              exit 1
-            }
+            -derivedDataPath build 2>&1 | tee build.log
 
       - name: Package Unsigned IPA
+        shell: bash
         run: |
+          set -euo pipefail
+          test -d "build/Build/Products/Release-iphoneos/Orbix.app"
           mkdir -p Payload
-          cp -r "build/Build/Products/Release-iphoneos/Orbix.app" Payload/
-          zip -r Orbix.ipa Payload/
-          rm -rf Payload
+          ditto "build/Build/Products/Release-iphoneos/Orbix.app" Payload/Orbix.app
+          /usr/libexec/PlistBuddy -c 'Print :CFBundleExecutable' Payload/Orbix.app/Info.plist
+          ditto -c -k --keepParent Payload Orbix.ipa
+          unzip -t Orbix.ipa
 
       - name: Upload IPA Artifact
         uses: actions/upload-artifact@v7
         with:
           name: Orbix-Unsigned-IPA
           path: Orbix.ipa
+          if-no-files-found: error
+          retention-days: 14
+
+      - name: Upload Build Log
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: Orbix-Build-Log
+          path: build.log
+          if-no-files-found: ignore
           retention-days: 7
 
       - name: Publish Release (on tag)
