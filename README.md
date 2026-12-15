@@ -21,7 +21,7 @@ Orbix 是使用 SwiftUI 开发的 iPhone / iPad qBittorrent 远程客户端，�
 3. 在 Artifacts 下载任意一个 `Orbix-Unsigned-IPA-macos-*`，解压得到 `Orbix.ipa`。
 4. 使用适合自己设备和系统版本的签名、安装方式安装。产物未签名，不能直接点击安装；并非所有 iOS 17+ 设备都支持 TrollStore。
 
-工作流保留 Apple Silicon 和 Intel 构建选项。不同运行器产出的 App 功能相同，运行器排队时间由 GitHub 决定。最终校验要求测试通过且至少有一个可下载的 IPA；部分备用构建失败不代表所有构建失败。
+自动构建默认使用已确认可运行的 `macos-26-intel`；手动 Run workflow 时可选择 `macos-26` 或 `macos-15`。不同运行器产出的 App 功能相同，排队时间由 GitHub 决定。XcodeGen 使用官方 2.49.1 通用二进制并校验 SHA-256，不再通过 Homebrew 从源码编译。最终校验要求测试通过且至少有一个可下载的 IPA。
 
 ## 配置 qBittorrent
 
@@ -88,7 +88,7 @@ git tag v1.1.4
 git push origin v1.1.4
 ```
 
-标签工作流在 `macos-26` 构建成功后发布带 IPA 的 Release。若该发布任务失败，需在 GitHub 修复或补充 Release 资产。应用内下载得到的仍是未签名 IPA，需要使用兼容的安装方式。
+标签工作流在所选 macOS 运行器（默认 Intel）构建成功后发布带 IPA 的 Release。若该发布任务失败，需在 GitHub 修复或补充 Release 资产。应用内下载得到的仍是未签名 IPA，需要使用兼容的安装方式。
 
 ## 项目结构
 
