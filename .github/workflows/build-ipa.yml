@@ -10,10 +10,11 @@ on:
   workflow_dispatch:
     inputs:
       runner:
-        description: macOS runner (default uses the confirmed working Intel host)
+        description: Build runner (all = Apple Silicon and Intel in parallel)
         type: choice
-        default: macos-26-intel
+        default: all
         options:
+          - all
           - macos-26-intel
           - macos-26
           - macos-15
@@ -103,7 +104,12 @@ jobs:
       - run: python -m unittest discover -s server/subtitle/tests -v
 
   build-ios:
-    runs-on: ${{ inputs.runner || 'macos-26-intel' }}
+    strategy:
+      fail-fast: false
+      matrix:
+        runner: ${{ fromJSON(inputs.runner && inputs.runner != 'all' && format('["{0}"]', inputs.runner) || '["macos-15","macos-26","macos-26-intel"]') }}
+    runs-on: ${{ matrix.runner }}
+    continue-on-error: true
     timeout-minutes: 30
 
     steps:
@@ -183,7 +189,7 @@ jobs:
       - name: Upload IPA Artifact
         uses: actions/upload-artifact@v7
         with:
-          name: Orbix-Unsigned-IPA-${{ inputs.runner || 'macos-26-intel' }}
+          name: Orbix-Unsigned-IPA-${{ matrix.runner }}
           path: Orbix.ipa
           if-no-files-found: error
           retention-days: 14
@@ -192,13 +198,13 @@ jobs:
         if: always()
         uses: actions/upload-artifact@v7
         with:
-          name: Orbix-Build-Log-${{ inputs.runner || 'macos-26-intel' }}
+          name: Orbix-Build-Log-${{ matrix.runner }}
           path: build.log
           if-no-files-found: ignore
           retention-days: 7
 
       - name: Publish Release (on tag)
-        if: startsWith(github.ref, 'refs/tags/v')
+        if: startsWith(github.ref, 'refs/tags/v') && matrix.runner == 'macos-26-intel'
         uses: softprops/action-gh-release@v3
         with:
           files: Orbix.ipa
