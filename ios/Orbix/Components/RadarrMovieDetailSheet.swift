@@ -76,11 +76,6 @@ struct RadarrMovieDetailSheet: View {
             .listStyle(.insetGrouped)
             .navigationTitle(movie.title)
             .navigationBarTitleDisplayMode(.inline)
-            .toolbar {
-                ToolbarItem(placement: .cancellationAction) {
-                    Button(OrbixStrings.btnClose) { dismiss() }
-                }
-            }
         }
         .sheet(isPresented: $showDeleteMovie) {
             RadarrDeleteMovieSheet(title: movie.title) { deleteFiles, exclude in
@@ -89,6 +84,17 @@ struct RadarrMovieDetailSheet: View {
         }
         .task { await loadDefaults() }
         .onDisappear { releaseSearchTask?.cancel() }
+        .simultaneousGesture(
+            DragGesture(minimumDistance: 24)
+                .onEnded { value in
+                    let horizontal = value.translation.width
+                    let vertical = value.translation.height
+                    if !isDeletingMovie, horizontal < -80, abs(horizontal) > abs(vertical) * 1.5 {
+                        dismiss()
+                    }
+                }
+        )
+        .accessibilityAction(named: Text("返回电影列表")) { dismiss() }
         .alert("该资源被 Radarr 拒绝", isPresented: $showRejectionConfirmation) {
             Button("取消", role: .cancel) { pendingRelease = nil }
             Button("确认尝试下载") {
@@ -151,7 +157,7 @@ struct RadarrMovieDetailSheet: View {
                         Label(String(format: "%.1f", rating), systemImage: "star.fill")
                     }
                     if let runtime = movie.runtime, runtime > 0 {
-                        Label("\(runtime) min", systemImage: "clock")
+                        Label("\(runtime) 分钟", systemImage: "clock")
                     }
                 }
                 .font(.footnote)

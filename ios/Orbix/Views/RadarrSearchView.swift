@@ -147,7 +147,7 @@ private struct MovieRow: View {
                         }
                     }
                     if let runtime = movie.runtime, runtime > 0 {
-                        Text("\(runtime) min")
+                        Text("\(runtime) 分钟")
                     }
                 }
                 .font(.caption)

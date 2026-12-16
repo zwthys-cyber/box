@@ -1,6 +1,6 @@
 # Orbix
 
-Orbix 是使用 SwiftUI 开发的 iPhone / iPad qBittorrent 远程客户端，支持 iOS 17.0 及以上。当前版本 **1.2.2（23）**。
+Orbix 是使用 SwiftUI 开发的 iPhone / iPad qBittorrent 远程客户端，支持 iOS 17.0 及以上。当前版本 **1.2.3（24）**。
 
 ## 功能
 
@@ -31,7 +31,7 @@ Orbix 是使用 SwiftUI 开发的 iPhone / iPad qBittorrent 远程客户端，�
 
 ## 热门电影专区（1.2.0）
 
-底部“热门”标签按 **每行 3 张海报** 展示，提供综合推荐、近期热门、热门榜、猜你喜欢四个分类，展示片名、年份、评分和是否已在 Radarr。点击海报或搜索结果会全屏进入详情，可搜索资源、选择下载或移除电影。
+底部“热门”标签按 **每行 3 张海报** 展示，提供综合推荐、近期热门、热门榜、猜你喜欢四个分类，展示片名、年份、评分和是否已在 Radarr。点击海报或搜索结果会全屏进入详情，可搜索资源、选择下载或移除电影。电影详情取消左上角“关闭”，向左水平滑动返回；上下滚动不触发返回，并保留无障碍返回操作。种子页的“编辑”按钮继续保留。
 
 使用 Radarr 自带发现接口提供的 TMDB 数据，沿用设置中的 Radarr 地址和 API Key，无需另行申请 TMDB Key，也不需要在下载服务器部署新服务。仅浏览榜单不会添加电影或启动下载。
 
@@ -120,8 +120,8 @@ python -m unittest discover -s server/subtitle/tests -v
 确认该版本的测试及 IPA 构建成功后，维护者可创建并推送对应版本标签，例如：
 
 ```bash
-git tag v1.2.2
-git push origin v1.2.2
+git tag v1.2.3
+git push origin v1.2.3
 ```
 
 标签工作流在 Intel 路线构建成功后发布带 IPA 的 Release，Apple Silicon 路线保留独立 IPA 构建产物。若该发布任务失败，需在 GitHub 修复或补充 Release 资产。应用内下载得到的仍是未签名 IPA，需要使用兼容的安装方式。
@@ -139,4 +139,4 @@ git push origin v1.2.2
 | `server/translate_server.py` | 旧独立翻译服务，新版 App 不再连接其写死地址 |
 | `docs/1.1.4-fixes.md` | 本次修复与升级说明 |
 
-详见 [1.2.2 更新说明](docs/1.2.2.md)、[1.2.1 更新说明](docs/1.2.1.md)、[1.2.0 升级说明](docs/1.2.0.md)、[1.1.4 修复说明](docs/1.1.4-fixes.md)和[字幕服务部署文档](server/subtitle/README.md)。
+详见 [1.2.3 更新说明](docs/1.2.3.md)、[1.2.2 更新说明](docs/1.2.2.md)、[1.2.1 更新说明](docs/1.2.1.md)、[1.2.0 升级说明](docs/1.2.0.md)、[1.1.4 修复说明](docs/1.1.4-fixes.md)和[字幕服务部署文档](server/subtitle/README.md)。
