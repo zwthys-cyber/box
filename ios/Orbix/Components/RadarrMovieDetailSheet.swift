@@ -158,7 +158,7 @@ struct RadarrMovieDetailSheet: View {
                 .foregroundStyle(.tertiary)
 
                 if let genres = movie.genres, !genres.isEmpty {
-                    Text(genres.joined(separator: " · "))
+                    Text(genres.map(MovieGenre.localizedName).joined(separator: " · "))
                         .font(.footnote)
                         .foregroundStyle(.secondary)
                 }

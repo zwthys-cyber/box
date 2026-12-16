@@ -1,6 +1,6 @@
 # Orbix
 
-Orbix 是使用 SwiftUI 开发的 iPhone / iPad qBittorrent 远程客户端，支持 iOS 17.0 及以上。当前版本 **1.2.1（22）**。
+Orbix 是使用 SwiftUI 开发的 iPhone / iPad qBittorrent 远程客户端，支持 iOS 17.0 及以上。当前版本 **1.2.2（23）**。
 
 ## 功能
 
@@ -36,10 +36,11 @@ Orbix 是使用 SwiftUI 开发的 iPhone / iPad qBittorrent 远程客户端，�
 使用 Radarr 自带发现接口提供的 TMDB 数据，沿用设置中的 Radarr 地址和 API Key，无需另行申请 TMDB Key，也不需要在下载服务器部署新服务。仅浏览榜单不会添加电影或启动下载。
 
 - 默认综合推荐同时请求趋势、热门及现有片库推荐，合并去重，优先展示近期趋势；不在客户端截断为 20 部。单个 Radarr 热榜接口没有分页，综合数量取决于上游和片库推荐的实际返回，不伪造电影或用重复条目凑数。各分类按来源标记过滤，排除无关导入列表和排除项。
-- 榜单缓存 15 分钟；切换服务器会清空缓存，可下拉或点击刷新按钮主动更新。
+- 榜单缓存 15 分钟；切换服务器会清空缓存，通过下拉刷新主动更新。列表、空结果和加载失败页面均可下拉刷新，右上角刷新按钮已移除。
 - 海报、评分、片名和简介取决于 Radarr 返回的元数据；信息语言跟随 Radarr 的电影信息语言设置。
 - 若 Radarr 无法访问上游电影数据，会显示错误并支持重试，不会伪造榜单或评分。
 - 新增和移除电影后，专区会更新相应的入库标记。
+- 顶部“类型”菜单可筛选动作、冒险、动画、喜剧、犯罪、纪录片、剧情、科幻、爱情等类型；筛选针对当前榜单返回的电影，不伪装成全量数据库分类查询。卡片、搜索结果和详情中的常见类型名称显示为中文。
 
 ## 配置 qBittorrent
 
@@ -119,8 +120,8 @@ python -m unittest discover -s server/subtitle/tests -v
 确认该版本的测试及 IPA 构建成功后，维护者可创建并推送对应版本标签，例如：
 
 ```bash
-git tag v1.2.1
-git push origin v1.2.1
+git tag v1.2.2
+git push origin v1.2.2
 ```
 
 标签工作流在 Intel 路线构建成功后发布带 IPA 的 Release，Apple Silicon 路线保留独立 IPA 构建产物。若该发布任务失败，需在 GitHub 修复或补充 Release 资产。应用内下载得到的仍是未签名 IPA，需要使用兼容的安装方式。
@@ -138,4 +139,4 @@ git push origin v1.2.1
 | `server/translate_server.py` | 旧独立翻译服务，新版 App 不再连接其写死地址 |
 | `docs/1.1.4-fixes.md` | 本次修复与升级说明 |
 
-详见 [1.2.1 更新说明](docs/1.2.1.md)、[1.2.0 升级说明](docs/1.2.0.md)、[1.1.4 修复说明](docs/1.1.4-fixes.md)和[字幕服务部署文档](server/subtitle/README.md)。
+详见 [1.2.2 更新说明](docs/1.2.2.md)、[1.2.1 更新说明](docs/1.2.1.md)、[1.2.0 升级说明](docs/1.2.0.md)、[1.1.4 修复说明](docs/1.1.4-fixes.md)和[字幕服务部署文档](server/subtitle/README.md)。

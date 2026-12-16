@@ -2,6 +2,7 @@ import SwiftUI
 
 struct MovieDiscoveryView: View {
     @State private var category: MovieDiscoveryCategory = .all
+    @State private var selectedGenre: MovieGenre = .all
     @State private var movies: [RadarrMovie] = []
     @State private var isLoading = false
     @State private var isConfigured = RadarrConfig.load().isConfigured
@@ -9,6 +10,8 @@ struct MovieDiscoveryView: View {
     @State private var selectedMovie: RadarrMovie?
     @State private var requestID = UUID()
     @State private var loadedCategory: MovieDiscoveryCategory?
+
+    private var filteredMovies: [RadarrMovie] { movies.filter { selectedGenre.matches($0) } }
 
     var body: some View {
         NavigationStack {
@@ -25,20 +28,9 @@ struct MovieDiscoveryView: View {
                 } else if isLoading && movies.isEmpty {
                     ProgressView("正在加载热门电影…")
                 } else if let errorMessage, movies.isEmpty {
-                    ContentUnavailableView {
-                        Label("暂时无法加载榜单", systemImage: "wifi.exclamationmark")
-                    } description: { Text(errorMessage) } actions: {
-                        Button("重试") { Task { await load(force: true) } }
-                            .buttonStyle(.borderedProminent)
-                    }
+                    unavailableContent(title: "暂时无法加载榜单", message: errorMessage, retry: true)
                 } else if movies.isEmpty {
-                    ContentUnavailableView {
-                        Label("暂无榜单内容", systemImage: "film")
-                    } description: {
-                        Text("当前榜单没有返回电影，可稍后刷新或切换另一榜单。")
-                    } actions: {
-                        Button("刷新") { Task { await load(force: true) } }
-                    }
+                    unavailableContent(title: "暂无榜单内容", message: "当前榜单暂未返回电影，可下拉刷新或切换榜单。", retry: false)
                 } else {
                     movieGrid
                 }
@@ -47,24 +39,7 @@ struct MovieDiscoveryView: View {
             .task(id: category) { await load() }
             .navigationTitle("热门电影")
             .safeAreaInset(edge: .top, spacing: 0) {
-                if isConfigured {
-                    Picker("电影榜单", selection: $category) {
-                        ForEach(MovieDiscoveryCategory.allCases) { Text($0.title).tag($0) }
-                    }
-                    .pickerStyle(.segmented)
-                    .padding(.horizontal)
-                    .padding(.vertical, 10)
-                    .background(.bar)
-                }
-            }
-            .toolbar {
-                ToolbarItem(placement: .primaryAction) {
-                    Button {
-                        Task { await load(force: true) }
-                    } label: { Image(systemName: "arrow.clockwise") }
-                    .accessibilityLabel("刷新热门电影")
-                    .disabled(isLoading || !isConfigured)
-                }
+                if isConfigured { filterBar }
             }
             .fullScreenCover(item: $selectedMovie) { RadarrMovieDetailSheet(movie: $0) }
         }
@@ -83,31 +58,63 @@ struct MovieDiscoveryView: View {
         }
     }
 
+    private var filterBar: some View {
+        VStack(spacing: 10) {
+            Picker("电影榜单", selection: $category) {
+                ForEach(MovieDiscoveryCategory.allCases) { Text($0.title).tag($0) }
+            }
+            .pickerStyle(.segmented)
+            HStack {
+                Menu {
+                    Picker("影片类型", selection: $selectedGenre) {
+                        ForEach(MovieGenre.allCases) { Text($0.title).tag($0) }
+                    }
+                } label: {
+                    Label("类型：" + selectedGenre.title, systemImage: "line.3.horizontal.decrease")
+                        .font(.subheadline.weight(.medium))
+                }
+                Spacer()
+                if isLoading { ProgressView().controlSize(.small) }
+                Text(selectedGenre == .all ? "\(movies.count) 部" : "\(filteredMovies.count) / \(movies.count) 部")
+                    .font(.caption).foregroundStyle(.secondary)
+            }
+        }
+        .padding(.horizontal)
+        .padding(.vertical, 10)
+        .background(.bar)
+    }
+
     private var movieGrid: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 16) {
-                HStack {
-                    Text(category.title).font(.title3.bold())
-                    Spacer()
-                    if isLoading { ProgressView().controlSize(.small) }
-                    Text("\(movies.count) 部").font(.caption).foregroundStyle(.secondary)
-                }
+                Text(category.title).font(.title3.bold())
                 if let errorMessage {
                     Text("刷新失败，保留当前榜单：" + errorMessage)
                         .font(.footnote).foregroundStyle(.orange)
                 }
-                LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 12), count: 3),
-                          alignment: .center, spacing: 22) {
-                    ForEach(movies) { movie in
-                        Button {
-                            AppHaptics.light()
-                            selectedMovie = movie
-                        } label: {
-                            DiscoveryMovieCard(movie: movie)
+                if filteredMovies.isEmpty {
+                    ContentUnavailableView {
+                        Label("该类型暂无电影", systemImage: "film")
+                    } description: {
+                        Text("当前榜单中没有“" + selectedGenre.title + "”类型的电影，可下拉刷新、切换榜单或查看全部类型。")
+                    } actions: {
+                        Button("查看全部类型") { selectedGenre = .all }
+                    }
+                    .frame(minHeight: 320)
+                } else {
+                    LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 12), count: 3),
+                              alignment: .center, spacing: 22) {
+                        ForEach(filteredMovies) { movie in
+                            Button {
+                                AppHaptics.light()
+                                selectedMovie = movie
+                            } label: {
+                                DiscoveryMovieCard(movie: movie)
+                            }
+                            .buttonStyle(.plain)
+                            .accessibilityLabel(movie.title)
+                            .accessibilityHint("查看电影详情和下载资源")
                         }
-                        .buttonStyle(.plain)
-                        .accessibilityLabel(movie.title)
-                        .accessibilityHint("查看电影详情和下载资源")
                     }
                 }
                 Text("榜单由 Radarr 提供，来源为 TMDB。浏览不会自动添加或下载电影。")
@@ -117,6 +124,25 @@ struct MovieDiscoveryView: View {
             }
             .padding()
         }
+        .scrollBounceBehavior(.always)
+        .refreshable { await load(force: true) }
+    }
+
+    private func unavailableContent(title: String, message: String, retry: Bool) -> some View {
+        ScrollView {
+            ContentUnavailableView {
+                Label(title, systemImage: retry ? "wifi.exclamationmark" : "film")
+            } description: {
+                Text(message)
+            } actions: {
+                if retry {
+                    Button("重试") { Task { await load(force: true) } }
+                        .buttonStyle(.borderedProminent)
+                }
+            }
+            .frame(minHeight: 420)
+        }
+        .scrollBounceBehavior(.always)
         .refreshable { await load(force: true) }
     }
 
@@ -186,6 +212,11 @@ private struct DiscoveryMovieCard: View {
             }
             .font(.caption)
             .foregroundStyle(.secondary)
+            if let genres = movie.genres, !genres.isEmpty {
+                Text(genres.prefix(2).map(MovieGenre.localizedName).joined(separator: " · "))
+                    .font(.caption2).foregroundStyle(.secondary)
+                    .lineLimit(1)
+            }
         }
     }
 }

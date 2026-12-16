@@ -154,7 +154,7 @@ private struct MovieRow: View {
                 .foregroundStyle(.secondary)
 
                 if let genres = movie.genres, !genres.isEmpty {
-                    Text(genres.prefix(3).joined(separator: " · "))
+                    Text(genres.prefix(3).map(MovieGenre.localizedName).joined(separator: " · "))
                         .font(.caption2)
                         .foregroundStyle(.tertiary)
                         .lineLimit(1)
