@@ -41,16 +41,19 @@ struct RadarrMovieDetailSheet: View {
                 headerSection
 
                 if !movie.isInLibrary {
-                    Section("添加电影设置") {
+                    Section(registeredMovieID == nil ? "添加电影设置" : "电影配置（已登记）") {
                         Picker("质量配置", selection: $selectedQuality) {
                             Text("请选择").tag(0)
                             ForEach(qualityProfiles) { Text($0.name).tag($0.id) }
                         }
+                        .disabled(isSearchingReleases || registeredMovieID != nil)
                         Picker("电影目录", selection: $selectedFolder) {
                             Text("请选择").tag("")
                             ForEach(rootFolders) { Text($0.path).tag($0.path) }
                         }
+                        .disabled(isSearchingReleases || registeredMovieID != nil)
                         Toggle("监控后续画质升级", isOn: $monitorMovie)
+                            .disabled(isSearchingReleases || registeredMovieID != nil)
                         Text("已在 Radarr 中的电影保留原有质量配置和目录。")
                             .font(.caption).foregroundStyle(.secondary)
                     }
@@ -202,7 +205,7 @@ struct RadarrMovieDetailSheet: View {
                     searchReleases()
                 } label: {
                     HStack {
-                        Label(isLoadingDefaults ? "正在读取电影配置…" : (isSearchingReleases ? searchPhase.title : String(localized: "搜索下载资源", comment: "Search releases")), systemImage: "magnifyingglass")
+                        Label(resourceSearchButtonTitle, systemImage: "magnifyingglass")
                             .fontWeight(.semibold)
                         Spacer()
                         if isSearchingReleases || isLoadingDefaults {
@@ -210,7 +213,7 @@ struct RadarrMovieDetailSheet: View {
                         }
                     }
                 }
-                .disabled(isSearchingReleases || isLoadingDefaults || isDeletingMovie)
+                .disabled(isSearchingReleases || isLoadingDefaults || isDeletingMovie || isBackgroundSearching)
 
                 if isSearchingReleases {
                     HStack {
@@ -218,15 +221,15 @@ struct RadarrMovieDetailSheet: View {
                             .font(.caption).foregroundStyle(.secondary)
                         Spacer()
                         Button("取消等待", role: .cancel) {
-                            stopWaiting(message: "已停止等待。Radarr 可能仍在后台检索，稍后重试会复用同一查询。")
+                            stopWaiting(message: "已停止转圈并转入后台等待，结果返回后会自动显示；您可以继续浏览或返回。", keepResultUpdates: true)
                         }
                         .buttonStyle(.borderless)
                     }
                 }
                 if let releaseError {
-                    Label(releaseError, systemImage: "xmark.circle.fill")
+                    Label(releaseError, systemImage: isBackgroundSearching ? "clock" : "xmark.circle.fill")
                         .font(.footnote)
-                        .foregroundStyle(.red)
+                        .foregroundStyle(isBackgroundSearching ? Color.secondary : Color.red)
                 }
             }
         } header: {
@@ -335,10 +338,19 @@ struct RadarrMovieDetailSheet: View {
         } catch { releaseError = error.localizedDescription }
     }
 
+    private var isBackgroundSearching: Bool { releaseSearchToken != nil && !isSearchingReleases }
+
+    private var resourceSearchButtonTitle: String {
+        if isLoadingDefaults { return "正在读取电影配置…" }
+        if isSearchingReleases { return searchPhase.title }
+        if isBackgroundSearching { return "后台检索中，结果将自动显示…" }
+        return "搜索下载资源"
+    }
+
     // MARK: - Search Releases
 
     private func searchReleases() {
-        guard !isSearchingReleases, !isLoadingDefaults, !isDeletingMovie else { return }
+        guard !isSearchingReleases, !isLoadingDefaults, !isDeletingMovie, !isBackgroundSearching else { return }
         isSearchingReleases = true
         searchPhase = registeredMovieID == nil ? .registering : .searching
         releaseError = nil
@@ -383,6 +395,7 @@ struct RadarrMovieDetailSheet: View {
                 try Task.checkCancellation()
                 await MainActor.run {
                     guard releaseSearchToken == token else { return }
+                    releaseError = nil
                     releases = result.releases
                         .filter { $0.isTorrent && $0.indexerId != nil }
                         .sorted { ($0.seeders ?? 0) > ($1.seeders ?? 0) }
@@ -411,7 +424,7 @@ struct RadarrMovieDetailSheet: View {
                 if elapsed >= 90 { break }
             }
             guard releaseSearchToken == token else { return }
-            stopWaiting(message: "等待已超过 90 秒，部分索引器可能超时或被限流。已停止转圈；Radarr 可能仍在后台检索，稍后可查看同一查询结果。")
+            stopWaiting(message: "等待已超过 90 秒，已停止转圈。Radarr 仍可能在后台检索，结果返回后会自动显示，无需再次点击搜索。", keepResultUpdates: true)
         }
     }
 
@@ -423,10 +436,12 @@ struct RadarrMovieDetailSheet: View {
         isSearchingReleases = false
     }
 
-    private func stopWaiting(message: String? = nil) {
-        releaseSearchToken = nil
-        releaseSearchTask?.cancel()
-        releaseSearchTask = nil
+    private func stopWaiting(message: String? = nil, keepResultUpdates: Bool = false) {
+        if !keepResultUpdates {
+            releaseSearchToken = nil
+            releaseSearchTask?.cancel()
+            releaseSearchTask = nil
+        }
         releaseSearchTimer?.cancel()
         releaseSearchTimer = nil
         isSearchingReleases = false
