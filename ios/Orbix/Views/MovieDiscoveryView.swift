@@ -102,7 +102,7 @@ struct MovieDiscoveryView: View {
                     }
                     .frame(minHeight: 320)
                 } else {
-                    LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 12), count: 3),
+                    LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 12, alignment: .top), count: 3),
                               alignment: .center, spacing: 22) {
                         ForEach(filteredMovies) { movie in
                             Button {
@@ -123,7 +123,9 @@ struct MovieDiscoveryView: View {
                     .padding(.vertical, 12)
             }
             .padding()
+            .padding(.bottom, 16)
         }
+        .id(category.rawValue + "-" + selectedGenre.rawValue)
         .scrollBounceBehavior(.always)
         .refreshable { await load(force: true) }
     }
@@ -181,7 +183,7 @@ private struct DiscoveryMovieCard: View {
     let movie: RadarrMovie
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 8) {
+        VStack(alignment: .leading, spacing: 6) {
             GeometryReader { geometry in
                 MoviePosterThumbnail(url: movie.posterURL.flatMap({ URL(string: $0) }),
                                      width: geometry.size.width, height: geometry.size.height)
@@ -200,7 +202,7 @@ private struct DiscoveryMovieCard: View {
                 .font(.subheadline.weight(.semibold))
                 .foregroundStyle(.primary)
                 .lineLimit(2)
-                .frame(maxWidth: .infinity, minHeight: 40, alignment: .topLeading)
+                .frame(maxWidth: .infinity, alignment: .leading)
             HStack(spacing: 8) {
                 Text(movie.year > 0 ? String(movie.year) : "年份待定")
                 Spacer(minLength: 0)

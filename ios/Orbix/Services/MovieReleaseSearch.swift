@@ -1,16 +1,15 @@
 import Foundation
 
-/// One user action: register the movie, then search resources. Registration is never
-/// repeated just because the first indexer response is empty or temporarily fails.
+/// A single action registers the movie and starts one indexer search.
+/// Retrying slow searches automatically can amplify indexer failures and rate limits.
 @MainActor
 enum MovieReleaseSearch {
     enum Phase: Equatable {
-        case registering, searching, retrying
+        case registering, searching
         var title: String {
             switch self {
             case .registering: return "正在登记电影到 Radarr…"
             case .searching: return "正在搜索下载资源…"
-            case .retrying: return "首次未取得资源，正在自动重试…"
             }
         }
     }
@@ -23,7 +22,6 @@ enum MovieReleaseSearch {
     static func run(
         register: @MainActor () async throws -> Int,
         fetch: @MainActor (Int) async throws -> [RadarrRelease],
-        retryDelay: UInt64 = 1_500_000_000,
         onMovieReady: @MainActor (Int) async -> Void = { _ in },
         onPhase: @MainActor (Phase) async -> Void = { _ in }
     ) async throws -> Result {
@@ -32,31 +30,8 @@ enum MovieReleaseSearch {
         try Task.checkCancellation()
         await onMovieReady(movieID)
         await onPhase(.searching)
-        for attempt in 0..<2 {
-            do {
-                let releases = try await fetch(movieID)
-                try Task.checkCancellation()
-                if !releases.isEmpty || attempt == 1 {
-                    return Result(movieID: movieID, releases: releases)
-                }
-            } catch {
-                try Task.checkCancellation()
-                guard attempt == 0, isTransient(error) else { throw error }
-            }
-            await onPhase(.retrying)
-            try await Task.sleep(nanoseconds: retryDelay)
-            try Task.checkCancellation()
-        }
-        return Result(movieID: movieID, releases: [])
-    }
-
-    static func isTransient(_ error: Error) -> Bool {
-        if let error = error as? URLError {
-            return [.timedOut, .networkConnectionLost, .cannotConnectToHost].contains(error.code)
-        }
-        if let error = error as? RadarrApi.RadarrError, case .http(let code) = error {
-            return [500, 502, 503, 504].contains(code)
-        }
-        return false
+        let releases = try await fetch(movieID)
+        try Task.checkCancellation()
+        return Result(movieID: movieID, releases: releases)
     }
 }

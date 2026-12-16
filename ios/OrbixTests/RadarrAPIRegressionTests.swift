@@ -136,4 +136,34 @@ final class RadarrAPIRegressionTests: XCTestCase {
         }
     }
 
+    func testConcurrentReleaseSearchesShareOneServerRequest() async throws {
+        var requests = 0
+        RadarrStubProtocol.reply = { request in
+            requests += 1
+            XCTAssertEqual(request.timeoutInterval, 180)
+            return (200, #"[{"guid":"release","title":"Film","indexerId":1}]"#)
+        }
+        let service = api()
+        async let first = service.releases(movieId: 42)
+        async let second = service.releases(movieId: 42)
+        let results = try await (first, second)
+        XCTAssertEqual(results.0.count, 1)
+        XCTAssertEqual(results.1.count, 1)
+        XCTAssertEqual(requests, 1)
+    }
+
+    func testRecentlyCompletedReleaseSearchIsReused() async throws {
+        var requests = 0
+        RadarrStubProtocol.reply = { _ in
+            requests += 1
+            return (200, #"[{"guid":"release","title":"Film","indexerId":1}]"#)
+        }
+        let service = api()
+        _ = try await service.releases(movieId: 42)
+        _ = try await service.releases(movieId: 42)
+        XCTAssertEqual(requests, 1)
+        _ = try await service.releases(movieId: 43)
+        XCTAssertEqual(requests, 2)
+    }
+
 }

@@ -13,59 +13,53 @@ final class MovieReleaseSearchTests: XCTestCase {
         let result = try await MovieReleaseSearch.run(
             register: { events.append("register"); return 42 },
             fetch: { id in events.append("search-\(id)"); return [item] },
-            onPhase: { phase in events.append(phase == .registering ? "phase-register" : "phase-search") }
+            onPhase: { events.append($0 == .registering ? "phase-register" : "phase-search") }
         )
-        XCTAssertEqual(result.movieID, 42)
         XCTAssertEqual(result.releases.count, 1)
         XCTAssertEqual(events, ["phase-register", "register", "phase-search", "search-42"])
     }
 
-    func testFirstEmptyResponseAutomaticallyRetriesWithoutRegisteringTwice() async throws {
+    func testEmptyResultsDoNotAutomaticallyHammerIndexers() async throws {
         var registrations = 0
         var searches = 0
-        let item = try release()
         let result = try await MovieReleaseSearch.run(
             register: { registrations += 1; return 42 },
-            fetch: { _ in searches += 1; return searches == 1 ? [] : [item] },
-            retryDelay: 0
+            fetch: { _ in searches += 1; return [] }
         )
         XCTAssertEqual(registrations, 1)
-        XCTAssertEqual(searches, 2)
-        XCTAssertEqual(result.releases.count, 1)
-    }
-
-    func testGenuineEmptyResponseStopsAfterOneRetry() async throws {
-        var searches = 0
-        let result = try await MovieReleaseSearch.run(
-            register: { 42 }, fetch: { _ in searches += 1; return [] }, retryDelay: 0
-        )
+        XCTAssertEqual(searches, 1)
         XCTAssertTrue(result.releases.isEmpty)
-        XCTAssertEqual(searches, 2)
     }
 
-    func testTransientFailureRecoversWithinSameAction() async throws {
-        var searches = 0
+    func testRegistrationIDIsReportedBeforeResourceSearch() async throws {
+        var readyID: Int?
         let item = try release()
-        let result = try await MovieReleaseSearch.run(
+        _ = try await MovieReleaseSearch.run(
             register: { 42 },
-            fetch: { _ in
-                searches += 1
-                if searches == 1 { throw URLError(.timedOut) }
-                return [item]
-            }, retryDelay: 0
+            fetch: { id in XCTAssertEqual(readyID, id); return [item] },
+            onMovieReady: { readyID = $0 }
         )
-        XCTAssertEqual(result.releases.count, 1)
-        XCTAssertEqual(searches, 2)
+        XCTAssertEqual(readyID, 42)
+    }
+
+    func testTimeoutDoesNotAutomaticallyStartAnotherExpensiveSearch() async {
+        var searches = 0
+        do {
+            _ = try await MovieReleaseSearch.run(register: { 42 }, fetch: { _ in
+                searches += 1
+                throw URLError(.timedOut)
+            })
+            XCTFail("Timeout was hidden")
+        } catch { XCTAssertEqual(searches, 1) }
     }
 
     func testAuthenticationFailureIsNotRetried() async {
         var searches = 0
         do {
-            _ = try await MovieReleaseSearch.run(
-                register: { 42 },
-                fetch: { _ in searches += 1; throw RadarrApi.RadarrError.unauthorized },
-                retryDelay: 0
-            )
+            _ = try await MovieReleaseSearch.run(register: { 42 }, fetch: { _ in
+                searches += 1
+                throw RadarrApi.RadarrError.unauthorized
+            })
             XCTFail("Authentication error was hidden")
         } catch { XCTAssertEqual(searches, 1) }
     }
@@ -73,10 +67,10 @@ final class MovieReleaseSearchTests: XCTestCase {
     func testRegistrationFailureDoesNotStartResourceSearch() async {
         var searches = 0
         do {
-            _ = try await MovieReleaseSearch.run(
-                register: { throw URLError(.timedOut) },
-                fetch: { _ in searches += 1; return [] }, retryDelay: 0
-            )
+            _ = try await MovieReleaseSearch.run(register: { throw URLError(.timedOut) }, fetch: { _ in
+                searches += 1
+                return []
+            })
             XCTFail("Registration error was hidden")
         } catch { XCTAssertEqual(searches, 0) }
     }

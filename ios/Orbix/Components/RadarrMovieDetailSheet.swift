@@ -25,6 +25,9 @@ struct RadarrMovieDetailSheet: View {
     @State private var isLoadingDefaults = true
     @State private var showDeleteMovie = false
     @State private var isDeletingMovie = false
+    @State private var releaseSearchToken: UUID?
+    @State private var releaseSearchTimer: Task<Void, Never>?
+    @State private var elapsedSearchSeconds = 0
 
     var body: some View {
         NavigationStack {
@@ -83,13 +86,13 @@ struct RadarrMovieDetailSheet: View {
             }
         }
         .task { await loadDefaults() }
-        .onDisappear { releaseSearchTask?.cancel() }
+        .onDisappear { stopWaiting() }
         .simultaneousGesture(
             DragGesture(minimumDistance: 24)
                 .onEnded { value in
                     let horizontal = value.translation.width
                     let vertical = value.translation.height
-                    if !isDeletingMovie, horizontal < -80, abs(horizontal) > abs(vertical) * 1.5 {
+                    if !isDeletingMovie, horizontal > 80, abs(horizontal) > abs(vertical) * 1.5 {
                         dismiss()
                     }
                 }
@@ -209,6 +212,17 @@ struct RadarrMovieDetailSheet: View {
                 }
                 .disabled(isSearchingReleases || isLoadingDefaults || isDeletingMovie)
 
+                if isSearchingReleases {
+                    HStack {
+                        Text("已等待 \(elapsedSearchSeconds) 秒 · 最多等待 90 秒")
+                            .font(.caption).foregroundStyle(.secondary)
+                        Spacer()
+                        Button("取消等待", role: .cancel) {
+                            stopWaiting(message: "已停止等待。Radarr 可能仍在后台检索，稍后重试会复用同一查询。")
+                        }
+                        .buttonStyle(.borderless)
+                    }
+                }
                 if let releaseError {
                     Label(releaseError, systemImage: "xmark.circle.fill")
                         .font(.footnote)
@@ -222,7 +236,7 @@ struct RadarrMovieDetailSheet: View {
         } footer: {
             if releases == nil {
                 Text(isSearchingReleases
-                     ? "登记完成后将自动继续搜索，请等待，无需再次点击。"
+                     ? "正在等待索引器返回；同一电影的进行中查询会复用，不会反复发起搜索。"
                      : String(localized: "通过 Radarr 搜索并下载，完成后由 Radarr 自动导入电影目录", comment: "Release search footer"))
             }
         }
@@ -328,6 +342,10 @@ struct RadarrMovieDetailSheet: View {
         isSearchingReleases = true
         searchPhase = registeredMovieID == nil ? .registering : .searching
         releaseError = nil
+        elapsedSearchSeconds = 0
+        let waitStartedAt = Date()
+        let token = UUID()
+        releaseSearchToken = token
         AppHaptics.light()
         let knownID = registeredMovieID
         let selectedMovie = movie
@@ -345,6 +363,7 @@ struct RadarrMovieDetailSheet: View {
                     fetch: { try await RadarrApi.shared.releases(movieId: $0) },
                     onMovieReady: { id in
                         await MainActor.run {
+                            guard releaseSearchToken == token else { return }
                             registeredMovieID = id
                             if knownID == nil {
                                 NotificationCenter.default.post(
@@ -354,25 +373,64 @@ struct RadarrMovieDetailSheet: View {
                             }
                         }
                     },
-                    onPhase: { phase in await MainActor.run { searchPhase = phase } }
+                    onPhase: { phase in
+                        await MainActor.run {
+                            guard releaseSearchToken == token else { return }
+                            searchPhase = phase
+                        }
+                    }
                 )
                 try Task.checkCancellation()
                 await MainActor.run {
+                    guard releaseSearchToken == token else { return }
                     releases = result.releases
                         .filter { $0.isTorrent && $0.indexerId != nil }
                         .sorted { ($0.seeders ?? 0) > ($1.seeders ?? 0) }
-                    isSearchingReleases = false
+                    finishWaiting(token: token)
                 }
             } catch is CancellationError {
-                await MainActor.run { isSearchingReleases = false }
+                await MainActor.run {
+                    if releaseSearchToken == token { finishWaiting(token: token) }
+                }
             } catch {
                 await MainActor.run {
-                    isSearchingReleases = false
+                    guard releaseSearchToken == token else { return }
+                    finishWaiting(token: token)
                     releaseError = error.localizedDescription
                     AppHaptics.error()
                 }
             }
         }
+        releaseSearchTimer?.cancel()
+        releaseSearchTimer = Task {
+            for _ in 1...90 {
+                do { try await Task.sleep(nanoseconds: 1_000_000_000) } catch { return }
+                guard releaseSearchToken == token, isSearchingReleases else { return }
+                let elapsed = Int(Date().timeIntervalSince(waitStartedAt))
+                elapsedSearchSeconds = min(elapsed, 90)
+                if elapsed >= 90 { break }
+            }
+            guard releaseSearchToken == token else { return }
+            stopWaiting(message: "等待已超过 90 秒，部分索引器可能超时或被限流。已停止转圈；Radarr 可能仍在后台检索，稍后可查看同一查询结果。")
+        }
+    }
+
+    private func finishWaiting(token: UUID) {
+        guard releaseSearchToken == token else { return }
+        releaseSearchTimer?.cancel()
+        releaseSearchTimer = nil
+        releaseSearchToken = nil
+        isSearchingReleases = false
+    }
+
+    private func stopWaiting(message: String? = nil) {
+        releaseSearchToken = nil
+        releaseSearchTask?.cancel()
+        releaseSearchTask = nil
+        releaseSearchTimer?.cancel()
+        releaseSearchTimer = nil
+        isSearchingReleases = false
+        if let message { releaseError = message }
     }
 
     private var removableMovieID: Int? {

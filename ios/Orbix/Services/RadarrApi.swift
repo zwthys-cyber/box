@@ -4,12 +4,16 @@ actor RadarrApi {
     static let shared = RadarrApi()
     private let session: URLSession
     private let configuredOverride: RadarrConfig?
+    private var releaseConfig: RadarrConfig?
+    private var releaseCache: [Int: (Date, [RadarrRelease])] = [:]
+    private var releaseTasks: [Int: (UUID, Task<[RadarrRelease], Error>)] = [:]
     private var discoveryConfig: RadarrConfig?
     private var discoveryCache: [MovieDiscoveryCategory: (Date, [RadarrMovie])] = [:]
 
     init(session: URLSession? = nil, config: RadarrConfig? = nil) {
         let cfg = URLSessionConfiguration.ephemeral
         cfg.timeoutIntervalForRequest = 15
+        cfg.timeoutIntervalForResource = 180
         self.session = session ?? URLSession(configuration: cfg)
         self.configuredOverride = config
     }
@@ -198,12 +202,42 @@ actor RadarrApi {
 
     /// 通过 Radarr 的索引器交互式搜索电影的下载资源（可能需要几十秒）
     func releases(movieId: Int) async throws -> [RadarrRelease] {
-        let data = try await request(
-            "release",
-            query: [URLQueryItem(name: "movieId", value: String(movieId))],
-            timeout: 120
-        )
-        return try JSONDecoder().decode([RadarrRelease].self, from: data)
+        try Task.checkCancellation()
+        let config = configuredOverride ?? RadarrConfig.load()
+        if releaseConfig != config {
+            for (_, task) in releaseTasks.values { task.cancel() }
+            releaseTasks.removeAll()
+            releaseCache.removeAll()
+            releaseConfig = config
+        }
+        if let (date, releases) = releaseCache[movieId], Date().timeIntervalSince(date) < 30 {
+            return releases
+        }
+        if let (_, task) = releaseTasks[movieId] {
+            return try await task.value
+        }
+        let token = UUID()
+        // This shared task outlives an individual view's wait. Reopening the same
+        // movie joins it instead of starting another expensive indexer search.
+        let task = Task { [self] in
+            let data = try await request(
+                "release", query: [URLQueryItem(name: "movieId", value: String(movieId))],
+                timeout: 180, config: config
+            )
+            return try JSONDecoder().decode([RadarrRelease].self, from: data)
+        }
+        releaseTasks[movieId] = (token, task)
+        do {
+            let found = try await task.value
+            if releaseTasks[movieId]?.0 == token {
+                releaseCache[movieId] = (Date(), found)
+                releaseTasks.removeValue(forKey: movieId)
+            }
+            return found
+        } catch {
+            if releaseTasks[movieId]?.0 == token { releaseTasks.removeValue(forKey: movieId) }
+            throw error
+        }
     }
 
     /// 由 Radarr 抓取资源，保留下载分类、历史记录和下载完成后的自动导入。
