@@ -120,4 +120,20 @@ final class RadarrAPIRegressionTests: XCTestCase {
         XCTAssertEqual(result.map(\.tmdbId), [1])
     }
 
+    func testCombinedFeedRequestsAllThreeSourcesWithoutRegistration() async throws {
+        var captured: URLRequest?
+        RadarrStubProtocol.reply = { request in
+            captured = request
+            return (200, #"[{"title":"Recommended","year":2026,"tmdbId":1,"isRecommendation":true}]"#)
+        }
+        let result = try await api().discover(.all)
+        XCTAssertEqual(result.count, 1)
+        let request = try XCTUnwrap(captured)
+        XCTAssertEqual(request.httpMethod, "GET")
+        let query = URLComponents(url: request.url!, resolvingAgainstBaseURL: false)!.queryItems!
+        for name in ["includeRecommendations", "includeTrending", "includePopular"] {
+            XCTAssertEqual(query.first { $0.name == name }?.value, "true")
+        }
+    }
+
 }

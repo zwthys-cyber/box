@@ -1,7 +1,7 @@
 import SwiftUI
 
 struct MovieDiscoveryView: View {
-    @State private var category: MovieDiscoveryCategory = .trending
+    @State private var category: MovieDiscoveryCategory = .all
     @State private var movies: [RadarrMovie] = []
     @State private var isLoading = false
     @State private var isConfigured = RadarrConfig.load().isConfigured
@@ -66,7 +66,7 @@ struct MovieDiscoveryView: View {
                     .disabled(isLoading || !isConfigured)
                 }
             }
-            .sheet(item: $selectedMovie) { RadarrMovieDetailSheet(movie: $0) }
+            .fullScreenCover(item: $selectedMovie) { RadarrMovieDetailSheet(movie: $0) }
         }
         .onReceive(NotificationCenter.default.publisher(for: Notification.Name("orbix.radarrLibraryChanged"))) { note in
             if let id = note.userInfo?["tmdbId"] as? Int,
@@ -96,7 +96,7 @@ struct MovieDiscoveryView: View {
                     Text("刷新失败，保留当前榜单：" + errorMessage)
                         .font(.footnote).foregroundStyle(.orange)
                 }
-                LazyVGrid(columns: [GridItem(.adaptive(minimum: 145, maximum: 220), spacing: 16)],
+                LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 12), count: 3),
                           alignment: .center, spacing: 22) {
                     ForEach(movies) { movie in
                         Button {

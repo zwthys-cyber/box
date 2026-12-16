@@ -54,7 +54,7 @@ struct RadarrSearchView: View {
             .onReceive(NotificationCenter.default.publisher(for: Notification.Name("orbix.radarrLibraryChanged"))) { _ in
                 debounceSearch()
             }
-            .sheet(item: $selectedMovie) { movie in
+            .fullScreenCover(item: $selectedMovie) { movie in
                 RadarrMovieDetailSheet(movie: movie)
             }
         }

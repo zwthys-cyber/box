@@ -38,4 +38,27 @@ final class MovieDiscoveryTests: XCTestCase {
         changed.libraryId = 42
         XCTAssertNotEqual(original, changed)
     }
+    func testCombinedFeedCanDisplayMoreThanTwentyUniqueMovies() throws {
+        let trending: [[String: Any]] = (1...20).map {
+            ["title": "Trend \($0)", "year": 2026, "tmdbId": $0, "isTrending": true]
+        }
+        let popular: [[String: Any]] = (11...40).map {
+            ["title": "Popular \($0)", "year": 2026, "tmdbId": $0, "isPopular": true]
+        }
+        let recommended: [[String: Any]] = (41...65).map {
+            ["title": "Recommended \($0)", "year": 2025, "tmdbId": $0, "isRecommendation": true]
+        }
+        let data = try JSONSerialization.data(withJSONObject: trending + popular + recommended)
+        let decoded = try JSONDecoder().decode([RadarrMovie].self, from: data)
+        let all = MovieDiscoveryFilter.select(decoded, category: .all)
+        XCTAssertEqual(all.count, 65)
+        XCTAssertEqual(Array(all.prefix(20)).map(\.tmdbId), Array(1...20))
+    }
+
+    func testRecommendationsExcludeUnrelatedListItems() throws {
+        let json = #"[{"title":"Recommended","year":2026,"tmdbId":1,"isRecommendation":true},{"title":"List","year":2026,"tmdbId":2}]"#
+        let decoded = try JSONDecoder().decode([RadarrMovie].self, from: Data(json.utf8))
+        XCTAssertEqual(MovieDiscoveryFilter.select(decoded, category: .recommended).map(\.tmdbId), [1])
+    }
+
 }

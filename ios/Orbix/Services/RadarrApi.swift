@@ -90,9 +90,9 @@ actor RadarrApi {
             return movies
         }
         let data = try await request("importlist/movie", query: [
-            URLQueryItem(name: "includeRecommendations", value: "false"),
-            URLQueryItem(name: "includeTrending", value: category == .trending ? "true" : "false"),
-            URLQueryItem(name: "includePopular", value: category == .popular ? "true" : "false")
+            URLQueryItem(name: "includeRecommendations", value: (category == .all || category == .recommended) ? "true" : "false"),
+            URLQueryItem(name: "includeTrending", value: (category == .all || category == .trending) ? "true" : "false"),
+            URLQueryItem(name: "includePopular", value: (category == .all || category == .popular) ? "true" : "false")
         ], timeout: 90, config: config)
         let decoded = try JSONDecoder().decode([RadarrMovie].self, from: data)
         try Task.checkCancellation()
