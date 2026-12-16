@@ -8,6 +8,9 @@ struct StatsView: View {
     @State private var serverVersion: String = ""
     @State private var refreshSuppressed = false
     @State private var firstLoad = true
+    @State private var refreshInFlight = false
+    @State private var storageUpdatedAt: Date?
+    @State private var storageRequestedAt = Date.distantPast
     @Environment(\.scenePhase) private var scenePhase
 
     private let timer = Timer.publish(every: 2, on: .main, in: .common).autoconnect()
@@ -37,6 +40,13 @@ struct StatsView: View {
             }
             .navigationTitle(OrbixStrings.navTransferStats)
             .onAppear { refresh() }
+            .onReceive(NotificationCenter.default.publisher(for: .orbixStorageUpdated)) { notification in
+                guard let sample = notification.object as? StorageSample,
+                      sample.requestedAt >= storageRequestedAt else { return }
+                serverState = sample.state
+                storageRequestedAt = sample.requestedAt
+                storageUpdatedAt = Date()
+            }
             .onReceive(timer) { _ in
                 guard !refreshSuppressed else { return }
                 refresh()
@@ -104,8 +114,13 @@ struct StatsView: View {
     private var serverInfoSection: some View {
         Section(String(localized: "服务器信息", comment: "Server info")) {
             statRow(icon: "internaldrive", color: .blue,
-                    label: String(localized: "可用磁盘空间", comment: "Free disk space"),
+                    label: String(localized: "下载磁盘可用空间", comment: "Free disk space"),
                     value: freeSpaceText)
+            if let storageUpdatedAt {
+                LabeledContent("空间更新时间") {
+                    Text(storageUpdatedAt, style: .relative).foregroundStyle(.secondary)
+                }
+            }
             statRow(icon: "point.3.connected.trianglepath.dotted",
                     color: connectionColor(connectionStatus),
                     label: String(localized: "总连接数", comment: "Total connections"),
@@ -151,7 +166,7 @@ struct StatsView: View {
 
     // MARK: - Computed Values
     private var freeSpaceText: String {
-        if let s = serverState { return formatBytes(s.freeSpaceOnDisk) }
+        if let s = serverState { return s.freeSpaceOnDisk >= 0 ? formatBytes(s.freeSpaceOnDisk) : "—" }
         if let t = transfer, let v = t.freeSpaceOnDisk { return formatBytes(v) }
         return "—"
     }
@@ -205,7 +220,11 @@ struct StatsView: View {
 
     // MARK: - Data
     private func refresh() {
+        guard !refreshInFlight else { return }
+        refreshInFlight = true
+        let requestedAt = Date()
         Task {
+            defer { refreshInFlight = false }
             do {
                 async let tTask = QBitApi.shared.getTransferInfo()
                 async let sTask = QBitApi.shared.syncMainData(rid: 0)
@@ -219,7 +238,11 @@ struct StatsView: View {
 
                 await MainActor.run {
                     transfer = t
-                    serverState = t?.serverState ?? sync?.serverState
+                    if requestedAt >= storageRequestedAt, let state = sync?.serverState ?? t?.serverState {
+                        serverState = state
+                        storageRequestedAt = requestedAt
+                        storageUpdatedAt = Date()
+                    }
                     torrents = list
                     serverVersion = ver ?? ""
                     isLoading = false

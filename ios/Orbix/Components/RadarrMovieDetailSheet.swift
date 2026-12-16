@@ -337,7 +337,17 @@ struct RadarrMovieDetailSheet: View {
                                                                           rootFolderPath: folder, monitored: monitored)
                     },
                     fetch: { try await RadarrApi.shared.releases(movieId: $0) },
-                    onMovieReady: { id in await MainActor.run { registeredMovieID = id } },
+                    onMovieReady: { id in
+                        await MainActor.run {
+                            registeredMovieID = id
+                            if knownID == nil {
+                                NotificationCenter.default.post(
+                                    name: Notification.Name("orbix.radarrLibraryChanged"), object: nil,
+                                    userInfo: ["tmdbId": selectedMovie.tmdbId, "movieId": id, "isExisting": true]
+                                )
+                            }
+                        }
+                    },
                     onPhase: { phase in await MainActor.run { searchPhase = phase } }
                 )
                 try Task.checkCancellation()
@@ -374,7 +384,10 @@ struct RadarrMovieDetailSheet: View {
                 await MainActor.run {
                     isDeletingMovie = false
                     AppHaptics.success()
-                    NotificationCenter.default.post(name: Notification.Name("orbix.radarrLibraryChanged"), object: nil)
+                    NotificationCenter.default.post(
+                        name: Notification.Name("orbix.radarrLibraryChanged"), object: nil,
+                        userInfo: ["tmdbId": movie.tmdbId, "isExisting": false]
+                    )
                     dismiss()
                 }
             } catch {

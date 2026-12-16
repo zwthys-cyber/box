@@ -4,6 +4,10 @@ import UIKit
 /// Plain poster placeholder; the old circular state icon is deliberately absent.
 struct MoviePosterThumbnail: View {
     let url: URL?
+    var width: CGFloat = 60
+    var height: CGFloat = 90
+    private var pixelWidth: Int { width > 100 ? 420 : 180 }
+    private var cacheKey: String { (url?.absoluteString ?? "none") + "#poster-" + String(pixelWidth) }
     @State private var image: UIImage?
 
     var body: some View {
@@ -13,14 +17,14 @@ struct MoviePosterThumbnail: View {
                 Image(uiImage: image).resizable().scaledToFill()
             }
         }
-        .frame(width: 60, height: 90)
+        .frame(width: width, height: height)
         .clipped()
         .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
         .accessibilityHidden(true)
-        .task(id: url) {
+        .task(id: cacheKey) {
             image = nil
             guard let url else { return }
-            if let cached = ImageCache.shared.get(url.absoluteString) {
+            if let cached = ImageCache.shared.get(cacheKey) {
                 image = cached
                 return
             }
@@ -29,8 +33,8 @@ struct MoviePosterThumbnail: View {
                 try Task.checkCancellation()
                 guard let response = response as? HTTPURLResponse, (200...299).contains(response.statusCode),
                       let original = UIImage(data: data) else { return }
-                let resized = original.preparingThumbnail(of: CGSize(width: 180, height: 270)) ?? original
-                ImageCache.shared.set(url.absoluteString, image: resized)
+                let resized = original.preparingThumbnail(of: CGSize(width: CGFloat(pixelWidth), height: CGFloat(pixelWidth) * 1.5)) ?? original
+                ImageCache.shared.set(cacheKey, image: resized)
                 image = resized
             } catch { /* Keep the neutral placeholder when artwork is unavailable. */ }
         }

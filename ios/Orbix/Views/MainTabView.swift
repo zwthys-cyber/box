@@ -59,6 +59,12 @@ struct MainTabView: View {
                 }
                 .tag(0)
 
+            MovieDiscoveryView()
+                .tabItem {
+                    Label("热门", systemImage: "film.stack.fill")
+                }
+                .tag(4)
+
             StatsView()
                 .tabItem {
                     Label(OrbixStrings.tabTransfer, systemImage: "chart.line.uptrend.xyaxis")

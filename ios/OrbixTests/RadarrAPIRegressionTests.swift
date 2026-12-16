@@ -79,4 +79,45 @@ final class RadarrAPIRegressionTests: XCTestCase {
         XCTAssertEqual(id, 42)
         XCTAssertEqual(postCount, 1)
     }
+    func testTrendingUsesDiscoveryGETWithoutRegisteringMovies() async throws {
+        var captured: URLRequest?
+        RadarrStubProtocol.reply = { request in
+            captured = request
+            return (200, #"[{"title":"Trending","year":2026,"tmdbId":1,"isTrending":true,"isPopular":false}]"#)
+        }
+        let result = try await api().discover(.trending)
+        XCTAssertEqual(result.map(\.tmdbId), [1])
+        let request = try XCTUnwrap(captured)
+        XCTAssertEqual(request.httpMethod, "GET")
+        XCTAssertEqual(request.url?.path, "/api/v3/importlist/movie")
+        let query = URLComponents(url: request.url!, resolvingAgainstBaseURL: false)!.queryItems!
+        XCTAssertEqual(query.first { $0.name == "includeTrending" }?.value, "true")
+        XCTAssertEqual(query.first { $0.name == "includePopular" }?.value, "false")
+    }
+
+    func testDiscoveryCacheAndExplicitRefresh() async throws {
+        var requests = 0
+        RadarrStubProtocol.reply = { _ in
+            requests += 1
+            return (200, #"[{"title":"Trending","year":2026,"tmdbId":1,"isTrending":true}]"#)
+        }
+        let service = api()
+        _ = try await service.discover(.trending)
+        _ = try await service.discover(.trending)
+        XCTAssertEqual(requests, 1)
+        _ = try await service.discover(.trending, force: true)
+        XCTAssertEqual(requests, 2)
+        await service.invalidateDiscovery()
+        _ = try await service.discover(.trending)
+        XCTAssertEqual(requests, 3)
+    }
+
+    func testPopularExcludesUnrelatedImportListEntries() async throws {
+        RadarrStubProtocol.reply = { _ in
+            (200, #"[{"title":"Popular","year":2026,"tmdbId":1,"isPopular":true},{"title":"Import List","year":2026,"tmdbId":2}]"#)
+        }
+        let result = try await api().discover(.popular)
+        XCTAssertEqual(result.map(\.tmdbId), [1])
+    }
+
 }

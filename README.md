@@ -1,6 +1,6 @@
 # Orbix
 
-Orbix 是使用 SwiftUI 开发的 iPhone / iPad qBittorrent 远程客户端，支持 iOS 17.0 及以上。当前版本 **1.1.4（20）**。
+Orbix 是使用 SwiftUI 开发的 iPhone / iPad qBittorrent 远程客户端，支持 iOS 17.0 及以上。当前版本 **1.2.0（21）**。
 
 ## 功能
 
@@ -27,7 +27,19 @@ Orbix 是使用 SwiftUI 开发的 iPhone / iPad qBittorrent 远程客户端，�
 
 工作流在 GitHub 缓存 XcodeGen 官方二进制、真机构建的 DerivedData，以及模拟器测试的 DerivedData；设备和模拟器缓存分开，构建缓存按运行器架构、Xcode 版本和源码变化区分，工具缓存按固定版本和校验值区分。后续运行可从匹配的缓存恢复编译产物和模块，减少重复工作；IPA 与测试结果不作为缓存复用，仍执行构建及验证。
 
-首次运行需要建立缓存，工具链变化时可能无法命中；缓存不会缩短 GitHub 排队时间，也不保证固定的加速幅度。缓存由 GitHub 管理和淘汰，不保存在下载服务器上。可在仓库 Actions → Caches 查看和删除缓存。新提交会等待同一分支正在运行的工作流完成，保留当前构建进度。
+首次运行需要建立缓存，工具链变化时可能无法命中；缓存不会缩短 GitHub 排队时间，也不保证固定的加速幅度。缓存由 GitHub 管理和淘汰，不保存在下载服务器上。可在仓库 Actions → Caches 查看和删除缓存。新提交使用独立并发组，不会中断正在运行的旧提交；实际并行数量与排队时间由 GitHub 限制。
+
+## 热门电影专区（1.2.0）
+
+底部“热门”标签提供 **近期热门** 与 **热门榜单** 两类海报网格，展示片名、年份、评分和是否已在 Radarr。点击海报进入现有详情，可搜索资源、选择下载或移除电影。
+
+使用 Radarr 自带发现接口提供的 TMDB 数据，沿用设置中的 Radarr 地址和 API Key，无需另行申请 TMDB Key，也不需要在下载服务器部署新服务。仅浏览榜单不会添加电影或启动下载。
+
+- 榜单按 Radarr 返回的趋势/热门标记区分，过滤导入列表中的无关条目与被排除的电影。
+- 榜单缓存 15 分钟；切换服务器会清空缓存，可下拉或点击刷新按钮主动更新。
+- 海报、评分、片名和简介取决于 Radarr 返回的元数据；信息语言跟随 Radarr 的电影信息语言设置。
+- 若 Radarr 无法访问上游电影数据，会显示错误并支持重试，不会伪造榜单或评分。
+- 新增和移除电影后，专区会更新相应的入库标记。
 
 ## 配置 qBittorrent
 
@@ -65,6 +77,12 @@ Emby / Infuse 的媒体库应指向导入后的电影目录，并配置扫描或
 
 需在 App 配置 Radarr，且电影已登记并具备海报元数据。应用内缓存匹配结果和缩略图，元数据请求最多每分钟一次；海报请求失败不会影响任务刷新。
 
+### 删除后及时刷新磁盘空间
+
+App 中删除种子或 Radarr 电影成功后，立即读取当前 qBittorrent 返回的下载磁盘可用空间。删除视频文件时，随后再按 1、2、4 秒间隔复查，统计页继续常规 2 秒刷新，并显示空间更新时间。不再需要退出页面重进。
+
+只移除记录不会腾出空间。若 Radarr 与 qBittorrent 使用硬链接或保留另一份文件，需要删除所有相关占用后才会实际释放空间；数值不会按电影大小推算或伪造增加。此处显示当前 qBittorrent 下载磁盘的空间，不代表另一块媒体盘或服务器全部挂载点。
+
 ## 字幕服务
 
 使用仓库内的 [server/subtitle](server/subtitle/README.md)，在 App 设置 → 字幕服务填写地址、端口和 API Key；支持 HTTP 或 HTTPS。
@@ -101,8 +119,8 @@ python -m unittest discover -s server/subtitle/tests -v
 确认该版本的测试及 IPA 构建成功后，维护者可创建并推送对应版本标签，例如：
 
 ```bash
-git tag v1.1.4
-git push origin v1.1.4
+git tag v1.2.0
+git push origin v1.2.0
 ```
 
 标签工作流在 Intel 路线构建成功后发布带 IPA 的 Release，Apple Silicon 路线保留独立 IPA 构建产物。若该发布任务失败，需在 GitHub 修复或补充 Release 资产。应用内下载得到的仍是未签名 IPA，需要使用兼容的安装方式。
@@ -120,4 +138,4 @@ git push origin v1.1.4
 | `server/translate_server.py` | 旧独立翻译服务，新版 App 不再连接其写死地址 |
 | `docs/1.1.4-fixes.md` | 本次修复与升级说明 |
 
-详见 [1.1.4 修复说明](docs/1.1.4-fixes.md)和[字幕服务部署文档](server/subtitle/README.md)。
+详见 [1.2.0 升级说明](docs/1.2.0.md)、[1.1.4 修复说明](docs/1.1.4-fixes.md)和[字幕服务部署文档](server/subtitle/README.md)。

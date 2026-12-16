@@ -4,6 +4,8 @@ actor RadarrApi {
     static let shared = RadarrApi()
     private let session: URLSession
     private let configuredOverride: RadarrConfig?
+    private var discoveryConfig: RadarrConfig?
+    private var discoveryCache: [MovieDiscoveryCategory: (Date, [RadarrMovie])] = [:]
 
     init(session: URLSession? = nil, config: RadarrConfig? = nil) {
         let cfg = URLSessionConfiguration.ephemeral
@@ -75,6 +77,31 @@ actor RadarrApi {
         let data = try await request("movie/lookup", query: [URLQueryItem(name: "term", value: term)], timeout: 60)
         return try JSONDecoder().decode([RadarrMovie].self, from: data)
     }
+
+    /// Radarr supplies TMDB-backed discovery; this GET never registers or downloads movies.
+    func discover(_ category: MovieDiscoveryCategory, force: Bool = false) async throws -> [RadarrMovie] {
+        let config = configuredOverride ?? RadarrConfig.load()
+        guard config.isConfigured else { throw RadarrError.notConfigured }
+        if discoveryConfig != config {
+            discoveryCache.removeAll()
+            discoveryConfig = config
+        }
+        if !force, let (date, movies) = discoveryCache[category], Date().timeIntervalSince(date) < 900 {
+            return movies
+        }
+        let data = try await request("importlist/movie", query: [
+            URLQueryItem(name: "includeRecommendations", value: "false"),
+            URLQueryItem(name: "includeTrending", value: category == .trending ? "true" : "false"),
+            URLQueryItem(name: "includePopular", value: category == .popular ? "true" : "false")
+        ], timeout: 90, config: config)
+        let decoded = try JSONDecoder().decode([RadarrMovie].self, from: data)
+        try Task.checkCancellation()
+        let movies = MovieDiscoveryFilter.select(decoded, category: category)
+        if discoveryConfig == config { discoveryCache[category] = (Date(), movies) }
+        return movies
+    }
+
+    func invalidateDiscovery() { discoveryCache.removeAll() }
 
     func posterCatalog() async throws -> MoviePosterCatalog {
         async let libraryData = request("movie", timeout: 60)
@@ -166,6 +193,7 @@ actor RadarrApi {
             URLQueryItem(name: "deleteFiles", value: deleteFiles ? "true" : "false"),
             URLQueryItem(name: "addImportExclusion", value: addImportExclusion ? "true" : "false")
         ], method: "DELETE", timeout: 60)
+        await MainActor.run { StorageRefreshCoordinator.shared.schedule(deleteFiles: deleteFiles) }
     }
 
     /// 通过 Radarr 的索引器交互式搜索电影的下载资源（可能需要几十秒）

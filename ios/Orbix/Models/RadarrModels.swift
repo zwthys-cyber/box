@@ -45,11 +45,15 @@ struct RadarrMovie: Codable, Identifiable, Equatable {
     let images: [RadarrImage]?
     let originalTitle: String?
     let alternateTitles: [RadarrAlternateTitle]?
+    var isExisting: Bool?
+    let isTrending: Bool?
+    let isPopular: Bool?
+    let isExcluded: Bool?
     let studio: String?
 
     var id: Int { tmdbId }
 
-    var isInLibrary: Bool { (libraryId ?? 0) > 0 }
+    var isInLibrary: Bool { (libraryId ?? 0) > 0 || isExisting == true }
 
     var posterURL: String? {
         if let remotePoster, !remotePoster.isEmpty { return remotePoster }
@@ -62,11 +66,18 @@ struct RadarrMovie: Codable, Identifiable, Equatable {
 
     enum CodingKeys: String, CodingKey {
         case libraryId = "id"
-        case title, year, tmdbId, overview, remotePoster, runtime, genres, ratings, hasFile, images, originalTitle, studio, alternateTitles
+        case title, year, tmdbId, overview, remotePoster, runtime, genres, ratings, hasFile, images, originalTitle, studio, alternateTitles, isExisting, isTrending, isPopular, isExcluded
     }
 
     static func == (lhs: RadarrMovie, rhs: RadarrMovie) -> Bool {
-        lhs.tmdbId == rhs.tmdbId
+        lhs.tmdbId == rhs.tmdbId && lhs.libraryId == rhs.libraryId &&
+        lhs.title == rhs.title && lhs.year == rhs.year &&
+        lhs.hasFile == rhs.hasFile && lhs.isExisting == rhs.isExisting &&
+        lhs.posterURL == rhs.posterURL && lhs.ratingValue == rhs.ratingValue &&
+        lhs.overview == rhs.overview && lhs.runtime == rhs.runtime &&
+        lhs.genres == rhs.genres && lhs.originalTitle == rhs.originalTitle &&
+        lhs.isTrending == rhs.isTrending && lhs.isPopular == rhs.isPopular &&
+        lhs.isExcluded == rhs.isExcluded
     }
 }
 

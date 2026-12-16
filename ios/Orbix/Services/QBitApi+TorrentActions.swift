@@ -50,6 +50,7 @@ extension QBitApi {
             "hashes": hash,
             "deleteFiles": deleteFiles ? "true" : "false"
         ])
+        await MainActor.run { StorageRefreshCoordinator.shared.schedule(deleteFiles: deleteFiles) }
     }
 
     func setTorrentLocation(_ hash: String, location: String) async throws {
